@@ -173,6 +173,7 @@ class Job:
     started_at: float | None = None
     finished_at: float | None = None
     result: dict | None = None  # a job's answer for the page (Studio plan), memory only
+    accounts: frozenset = frozenset()  # every account this job works on (the same-account guard, D-042)
 
     def view(self) -> dict:
         """JSON view for the page."""
@@ -215,35 +216,101 @@ class TryLimit:
             return True
 
 
-class Worker:
-    """Single background thread that runs jobs in order."""
+SESSION_KINDS = frozenset({"add", "signin", "check"})  # the session lane (D-042); everything else is work
+SIGNIN_WAIT_S = 300.0  # a sign-in kept waiting longer than this cancels itself (D-042, condition B)
+SIGNIN_GAVE_UP = "This sign-in waited too long and was not started. Press Sign in again when you are ready."
+_WAIT_NAMES = {
+    "harvest": "harvest",
+    "refresh": "list refresh",
+    "scan": "folder scan",
+    "studio-ask": "Studio request",
+    "signin": "sign-in",
+    "add": "sign-in",
+    "check": "session check",
+}
 
-    def __init__(self):
-        self.q: queue.Queue = queue.Queue()
+
+def lane_of(kind: str) -> str:
+    """Which lane a job kind runs in: "session" (sign-ins and checks) or "work" (the rest)."""
+    return "session" if kind in SESSION_KINDS else "work"
+
+
+class Worker:
+    """Background jobs in two lanes, each one job at a time (D-042).
+
+    The work lane runs harvests, list refreshes, folder scans and Studio requests: one download at
+    a time, as before (ARCH-RULES 7). The session lane runs sign-ins and session checks, so a sign-in
+    never waits behind another account's harvest; still never two sign-ins at once. A job and a
+    sign-in for the same account never overlap, in either direction: the later one waits and says
+    so. A sign-in that waited longer than SIGNIN_WAIT_S cancels itself instead of opening a window
+    nobody is waiting at.
+    """
+
+    def __init__(self, signin_wait_s: float | None = None):
         self.jobs: dict[str, Job] = {}
         self.order: list[str] = []
-        threading.Thread(target=self._loop, daemon=True, name="nlh-worker").start()
+        self.queues: dict[str, queue.Queue] = {"work": queue.Queue(), "session": queue.Queue()}
+        self.running: dict[str, Job] = {}  # lane -> its running job
+        self.cond = threading.Condition()
+        self.signin_wait_s = SIGNIN_WAIT_S if signin_wait_s is None else signin_wait_s
+        for lane in self.queues:
+            threading.Thread(target=self._loop, args=(lane,), daemon=True, name=f"nlh-{lane}").start()
 
-    def submit(self, kind: str, title: str, fn, account_id: int | None = None) -> Job:
-        """Queue a job; fn receives the Job to report progress."""
+    def submit(self, kind: str, title: str, fn, account_id: int | None = None, accounts=None) -> Job:
+        """Queue a job; fn receives the Job to report progress. accounts: every account it works on
+        (defaults to account_id)."""
         job = Job(uuid.uuid4().hex[:12], kind, account_id, title)
+        ids = accounts if accounts is not None else ([account_id] if account_id is not None else [])
+        job.accounts = frozenset(ids)
         self.jobs[job.id] = job
         self.order.append(job.id)
-        self.q.put((job, fn))
+        self.queues[lane_of(kind)].put((job, fn))
         return job
 
     def busy(self) -> bool:
-        """True while any job is queued or running."""
+        """True while any job is queued or running, in either lane."""
         return any(self.jobs[j].state in ("queued", "running") for j in self.order)
 
-    def _loop(self):
+    def _blocker(self, job: Job, lane: str) -> Job | None:
+        """The other lane's running job when it works on one of this job's accounts."""
+        other = self.running.get("session" if lane == "work" else "work")
+        return other if other is not None and job.accounts & other.accounts else None
+
+    def _start(self, job: Job, lane: str) -> bool:
+        """Wait for the same-account guard, then mark the job running. False: it will not run."""
+        waited = None
+        with self.cond:
+            while True:
+                if job.cancel.is_set():
+                    job.state, job.message = "cancelled", "Cancelled before it started."
+                    return False
+                other = self._blocker(job, lane)
+                if other is None:
+                    self.running[lane] = job
+                    job.state, job.message = "running", ""
+                    job.started_at = time.time()
+                    return True
+                if waited is None:
+                    waited = time.monotonic()
+                job.message = (
+                    f"Waiting for the {_WAIT_NAMES.get(other.kind, other.kind)} of this account to finish"
+                )
+                if job.kind == "signin" and time.monotonic() - waited > self.signin_wait_s:
+                    job.state, job.message = "cancelled", SIGNIN_GAVE_UP
+                    job.finished_at = time.time()
+                    return False
+                self.cond.wait(0.5)
+
+    def _done(self, lane: str) -> None:
+        with self.cond:
+            self.running.pop(lane, None)
+            self.cond.notify_all()
+
+    def _loop(self, lane: str):
         while True:
-            job, fn = self.q.get()
-            if job.cancel.is_set():
-                job.state, job.message = "cancelled", "Cancelled before it started."
+            job, fn = self.queues[lane].get()
+            if not self._start(job, lane):
                 continue
-            job.state = "running"
-            job.started_at = time.time()
             try:
                 fn(job)
                 if job.state == "running":
@@ -255,6 +322,7 @@ class Worker:
                 job.state, job.message = "failed", "Something went wrong. Details are in the log."
             finally:
                 job.finished_at = time.time()
+                self._done(lane)
 
 
 # ---------------------------------------------------------------- app
@@ -264,7 +332,10 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
     """Build the Flask app. Every request needs the launch token and a local Host."""
     app = Flask(__name__, static_folder=None)
     led = ledger or Ledger()
-    worker = Worker()
+    # NLH_SIGNIN_WAIT_S: tests only, a short wait before a held-back sign-in cancels itself (D-042).
+    wait = os.environ.get("NLH_SIGNIN_WAIT_S")
+    worker = Worker(float(wait) if wait else None)
+    app.config["WORKER"] = worker
     chrome_tries = TryLimit()
     app.config["CHROME_TRIES"] = chrome_tries
     phones = phone.PhoneState()
@@ -910,7 +981,8 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
         title = f"Harvesting {len(chosen)}" + (
             f" for {led.account(account_ids[0]).label}" if len(account_ids) == 1 else " across accounts"
         )
-        return worker.submit("harvest", title, run, account_ids[0] if len(account_ids) == 1 else None), None
+        one = account_ids[0] if len(account_ids) == 1 else None
+        return worker.submit("harvest", title, run, one, accounts=account_ids), None
 
     @app.post("/api/harvest")
     def harvest_items():

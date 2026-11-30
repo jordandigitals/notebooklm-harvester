@@ -238,6 +238,10 @@ dialog::backdrop { background: rgba(10, 12, 14, 0.5); }
 .job { margin: var(--s3) var(--s4) 0; padding: var(--s3) var(--s4); border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); display: grid; gap: var(--s2); }
 .job-head { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
 .job-head .grow { font-weight: 600; }
+/* A sign-in or session check, in its own line above the harvest queue (two job lanes, D-042). */
+.session-job { margin: var(--s3) var(--s4) 0; padding: var(--s2) var(--s4); border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.session-job .session-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-job .session-text { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
 .job-items { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s2); max-height: 200px; overflow-y: auto; }
 .job-items li { display: grid; gap: 4px; font-size: 0.85rem; }
 .job-items .jh { display: flex; gap: var(--s2); justify-content: space-between; }

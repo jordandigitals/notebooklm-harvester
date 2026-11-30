@@ -40,7 +40,7 @@ PHONE = HERE / "real-phone"
 sys.path.insert(0, str(ROOT))
 from nlh import __version__ as APP_VERSION  # noqa: E402
 
-MANUAL_VERSION = "v3"
+MANUAL_VERSION = "v4"
 BUILT = date.today().strftime("%d %b %Y").lstrip("0")
 # Two editions from one source. "public" (the GitHub release) is built from this file alone. "full" is the
 # owner's copy: it also needs a private JSON file kept OUTSIDE this public repo (--private PATH, or the
@@ -575,7 +575,7 @@ def build():
         "One folder for several accounts",
     )
     S += wrong(
-        "The account says <b>Sign in again</b>: press it and sign in; your saved MP3s are not affected. "
+        "The account says <b>Sign in again</b>: press it and sign in; your saved MP3s are not affected. You can do this while a harvest runs: the sign-in shows in its own line above the harvest. For the account being harvested it waits until that harvest ends and says so; if that takes more than 5 minutes it stops by itself, so no Google window opens long after you pressed it (press Sign in again when you are ready). "
         'Never sign in two accounts at the same moment. On Windows a very deep folder is refused with "This folder path is too long for Windows. Pick a shorter output folder."'
     )
     S += box(
@@ -666,6 +666,7 @@ def build():
     S += bullets(
         [
             "One line shows what runs and the counts, with <b>Stop</b> (stops after the step in progress, leaving nothing half-saved), <b>Details</b> (each item and the time left), <b>Retry failed</b> and <b>Clear finished</b>. Details stays open or closed as you left it.",
+            "Harvests, notebook refreshes and folder scans run one at a time. <b>Sign in again</b> and <b>Check sign-in</b> do not wait for them: they run at once, in their own line above the harvest line.",
             "The whole Library page scrolls. While a harvest runs, its line stays at the top under the sort and group bar; when it is done it scrolls away with the page.",
             'Harvesting twice never downloads twice. A name clash gets " (2)", never an overwrite.',
         ]

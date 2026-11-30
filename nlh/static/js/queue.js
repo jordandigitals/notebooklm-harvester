@@ -37,7 +37,8 @@ export function setQueuePrefs(open, save) {
 
 /** Counts for the one-line summary: "3 of 5 done · saved 2 · failed 1". */
 function summary(show, items, running) {
-  if (show.state === "queued") return "Waiting for the job before it to finish.";
+  // A job held back by the same-account guard says what it waits for (D-042).
+  if (show.state === "queued") return show.message || "Waiting for the job before it to finish.";
   if (show.kind !== "harvest") return show.message || (show.lines.length ? show.lines[show.lines.length - 1] : "");
   const count = (o) => items.filter(([, i]) => i.outcome === o).length;
   // Items left out by Stop are not "done": they are counted on their own.

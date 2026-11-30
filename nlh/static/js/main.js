@@ -17,7 +17,12 @@ import { renderSettings, applyTheme, prefs } from "./settings.js";
 import { closeDrawer } from "./drawer.js";
 import { encode, decode, hasState } from "./urlstate.js";
 
-const app = { view: "library", jobId: null, settings: null };
+// Two job lanes (D-042): jobId follows the work lane (harvest, refresh, scan, Studio) in the queue
+// panel; sessionJobId follows a sign-in or session check in its own line, so starting a sign-in
+// during a harvest never hides the harvest or its Stop button.
+const app = { view: "library", jobId: null, sessionJobId: null, settings: null };
+const SESSION_KINDS = new Set(["add", "signin", "check"]);
+const isActive = (j) => j.state === "queued" || j.state === "running";
 
 // ------------------------------------------------------------ jobs
 
@@ -25,6 +30,12 @@ const app = { view: "library", jobId: null, settings: null };
 async function startJob(promise, opts = {}) {
   try {
     const job = await promise;
+    if (SESSION_KINDS.has(job.kind)) {
+      app.sessionJobId = job.id;
+      refreshChrome();
+      pollSession();
+      return job;
+    }
     if (app.jobId && opts.quiet) return job;
     app.jobId = job.id;
     refreshChrome();
@@ -34,6 +45,40 @@ async function startJob(promise, opts = {}) {
     toast(e.message, "bad");
     return null;
   }
+}
+
+/** Follow a session-lane job (sign-in, check) in its own line above the queue panel. */
+async function pollSession() {
+  if (!app.sessionJobId) return;
+  let job;
+  try { job = await api(`/api/jobs/${app.sessionJobId}`); } catch (e) { app.sessionJobId = null; renderSessionJob(null); return; }
+  renderSessionJob(job);
+  if (isActive(job)) { setTimeout(pollSession, 700); return; }
+  app.sessionJobId = null;
+  renderSessionJob(null);
+  const kind = job.state === "done" ? "ok" : job.state === "cancelled" ? "warn" : "bad";
+  toast(job.message || `${job.title}: ${STATUS_TEXT[job.state] || job.state}`, kind, 7000);
+  if (job.kind === "add" && job.account_id) { lib.account = job.account_id; lib.scope = "account"; show($("add-panel"), false); }
+  await reload();
+}
+
+/** The session line: what the sign-in or check is doing, or what it waits for, with Cancel while it waits. */
+function renderSessionJob(job) {
+  const box = $("session-box");
+  if (!box) return;
+  if (!job) { box.replaceChildren(); return; }
+  const line = el("div", "session-job");
+  line.setAttribute("role", "status");
+  const last = job.lines && job.lines.length ? job.lines[job.lines.length - 1] : "";
+  const text = job.state === "queued" ? (job.message || "Waiting to start") : (last || "Working");
+  line.append(el("span", "pill st-running", job.state === "queued" ? "Waiting" : "Working"),
+    el("strong", "session-title", job.title), el("span", "hint session-text", text));
+  if (job.state === "queued") {
+    line.append(button("Cancel", { cls: "btn btn-sm btn-ghost", onClick: async () => {
+      try { await api(`/api/jobs/${job.id}/cancel`, { method: "POST" }); } catch (e) { toast(e.message, "bad"); }
+    } }));
+  }
+  box.replaceChildren(line);
 }
 
 async function poll() {
@@ -50,7 +95,7 @@ async function poll() {
   await reload();
   // Another job may have been queued meanwhile (Refresh all accounts).
   const st = await api("/api/state");
-  const next = st.jobs.find((j) => j.state === "queued" || j.state === "running");
+  const next = st.jobs.find((j) => isActive(j) && !SESSION_KINDS.has(j.kind));
   if (next) { app.jobId = next.id; poll(); }
 }
 
@@ -95,8 +140,10 @@ async function loadState() {
     n.append(button("I understand", { cls: "btn btn-sm", onClick: async () => { await api("/api/portable-ack", { method: "POST" }); n.remove(); } }));
     banners.append(n);
   }
-  const running = st.jobs.find((j) => j.state === "queued" || j.state === "running");
+  const running = st.jobs.find((j) => isActive(j) && !SESSION_KINDS.has(j.kind));
   if (running && !app.jobId) { app.jobId = running.id; poll(); }
+  const session = st.jobs.find((j) => isActive(j) && SESSION_KINDS.has(j.kind));
+  if (session && !app.sessionJobId) { app.sessionJobId = session.id; pollSession(); }
   return st;
 }
 
@@ -261,7 +308,8 @@ function onKey(e) {
 
 async function init() {
   acctState.startJob = startJob;
-  acctState.busy = () => app.jobId !== null;
+  acctState.busy = () => app.jobId !== null; // a work-lane job is running
+  acctState.sessionBusy = () => app.sessionJobId !== null; // a sign-in or check is running (D-042)
   initLibrary();
   lib.onChange = () => syncUrl(false);
   const st = await loadState();
