@@ -121,7 +121,7 @@ HFITS = """() => { const q = document.querySelector("input[aria-label='Search sa
   return {text: q.placeholder, width: c.measureText(q.placeholder).width, room}; }"""
 
 
-@pytest.mark.parametrize("width", [320, 375, 380, 768, 1440])
+@pytest.mark.parametrize("width", [320, 375, 380, 768, 1023, 1024, 1440])
 def test_history_search_placeholder_whole_words(browser, server, width):
     """History's search read "Search saved files: ti" at 375: phones now get the short wording."""
     ctx = browser.new_context(viewport={"width": width, "height": 800}, bypass_csp=True)

@@ -172,7 +172,7 @@ def test_axe_phone_listen_mode_and_settings(browser, server, scheme):
         page.add_script_tag(content=AXE.read_text(encoding="utf-8"))
         result = page.evaluate("async () => await axe.run(document, {resultTypes: ['violations']})")
         bad = [
-            f"{v['id']} ({v['impact']})"
+            f"{v['id']} ({v['impact']}) on {[n['target'] for n in v['nodes'][:5]]}"
             for v in result["violations"]
             if v["impact"] in ("serious", "critical")
         ]
