@@ -1,7 +1,7 @@
 // Details drawer: every field for one overview, with copy buttons. Non-modal: focus moves
 // in on open, Esc or Close returns it to where it was, and the page stays usable.
 import { api } from "./api.js";
-import { $, el, button, pill, shortDate, duration, size, role } from "./dom.js";
+import { $, el, button, pill, shortDate, duration, size, role, numberText } from "./dom.js";
 import { toast } from "./ui.js";
 import { openFolder } from "./accounts.js";
 import { play, knownPosition } from "./player.js";
@@ -61,6 +61,17 @@ export async function openDrawer(row, account, opts = {}) {
   field(dl, "Notebook id", (row.notebook_id || "").slice(0, 14), row.notebook_id);
   if (row.last_error) field(dl, "Last error", row.last_error);
   body.append(dl);
+  // Number in the notebook (D-041), and a plain line when its place inside a batch was guessed.
+  const numBox = el("div", "drawer-number");
+  const showNumber = (n) => {
+    if (!n || n.number == null) return;
+    const kv = el("dl", "kv");
+    field(kv, "Number in notebook", numberText(n.number));
+    numBox.replaceChildren(kv);
+    if (n.guessed) numBox.append(el("p", "hint", "Order inside this batch was guessed"));
+  };
+  showNumber(row.number != null ? { number: row.number, guessed: row.number_guessed } : null);
+  body.append(numBox);
   const savedBox = el("div", "drawer-saved");
   savedBox.append(el("p", "hint", row.status === "new" ? "Not saved yet." : "Loading saved file details..."));
   body.append(savedBox);
@@ -69,6 +80,7 @@ export async function openDrawer(row, account, opts = {}) {
   close.focus();
   try {
     const info = await api(`/api/item/${encodeURIComponent(row.artifact_id)}`);
+    if (row.number == null) showNumber(info.number);
     savedBox.replaceChildren();
     if (info.saved) {
       const s = info.saved;

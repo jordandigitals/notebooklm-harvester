@@ -1,7 +1,7 @@
 // History view: server-side paging (the ledger only grows), filters, sort, row actions,
 // export of the whole filtered ledger (pagination ruling 2026-11-14).
 import { api } from "./api.js";
-import { $, el, icon, button, show, shortDate, duration, size, plural, role } from "./dom.js";
+import { $, el, icon, button, show, shortDate, duration, size, plural, role, numberBadge } from "./dom.js";
 import { toast, popover, closePopover } from "./ui.js";
 import { openFolder } from "./accounts.js";
 import { play, marker } from "./player.js";
@@ -30,9 +30,19 @@ const SORTS = [
   ["saved_desc", "Saved, newest"], ["saved_asc", "Saved, oldest"], ["title_asc", "Title A to Z"],
   ["title_desc", "Title Z to A"], ["notebook_asc", "Notebook"], ["size_desc", "Largest"],
   ["size_asc", "Smallest"], ["length_desc", "Longest"], ["length_asc", "Shortest"],
+  ["number_asc", "Notebook order"],
 ];
 
 function phone() { return window.matchMedia("(max-width: 767px)").matches; }
+
+/** A row's title, with its number in the notebook in front when it has one (D-041). */
+function titleLine(r) {
+  const d = el("div", "ht");
+  const num = numberBadge(r);
+  if (num) d.append(num);
+  d.append(document.createTextNode(r.title));
+  return d;
+}
 
 /** Query string for the server: the same filters drive the page, the export and stats. */
 export function historyQuery(extra = {}) {
@@ -290,7 +300,7 @@ function drawRows() {
     const list = el("ul", "hcards");
     for (const r of hist.rows) {
       const li = el("li", "hcard");
-      li.append(el("div", "ht", r.title));
+      li.append(titleLine(r));
       const where = el("div", "hint");
       where.append(document.createTextNode(`${r.notebook} · ${r.account}`));
       if (r.shared) where.append(" ", el("span", "rbadge rbadge-shared", "Shared with me"));
@@ -322,7 +332,7 @@ function drawRows() {
     for (const r of hist.rows) {
       const row = el("tr");
       const t = el("td", "tt");
-      t.append(el("div", "ht", r.title));
+      t.append(titleLine(r));
       if (r.file_name !== expectedName(r.title)) t.append(el("div", "hp", r.file_name));
       const st = status(r);
       if (st) t.append(st);

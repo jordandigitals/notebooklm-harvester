@@ -296,6 +296,7 @@ class StudioRunner:
                     return f"{exc.message} Then click Resume."
                 ovs = None
             if ovs is not None:
+                self.led.assign_numbers([(nb, ovs)])  # D-041: a fresh read of the whole notebook
                 found = next((o for o in ovs if o.artifact_id == item["task_id"]), None)
                 if found is None:
                     missing += 1

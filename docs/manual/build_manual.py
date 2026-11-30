@@ -40,7 +40,7 @@ PHONE = HERE / "real-phone"
 sys.path.insert(0, str(ROOT))
 from nlh import __version__ as APP_VERSION  # noqa: E402
 
-MANUAL_VERSION = "v3"
+MANUAL_VERSION = "v4"
 BUILT = date.today().strftime("%d %b %Y").lstrip("0")
 # Two editions from one source. "public" (the GitHub release) is built from this file alone. "full" is the
 # owner's copy: it also needs a private JSON file kept OUTSIDE this public repo (--private PATH, or the
@@ -642,6 +642,7 @@ def build():
         [
             "Tick one or more boxes; the counts show how many rows match.",
             "Sort and Group sit above the list. <b>Views</b> saves a combination under a name. Three are ready-made: New to harvest, Needs attention, Saved this week.",
+            "<b>Notebook order</b> (in Sort) lists each notebook's overviews by their number: the order NotebookLM made them, oldest first. The number shows in front of each title. Overviews made together in one batch share the same second; the app orders them by the part or episode number in their instructions, and when it cannot, the details panel says <b>Order inside this batch was guessed</b>.",
             "Keys: <b>/</b> search, <b>j</b> and <b>k</b> move down and up, <b>x</b> selects, <b>?</b> shows all shortcuts, <b>g</b> then a letter jumps to a page (g then t opens Studio).",
         ]
     )
@@ -694,7 +695,7 @@ def build():
             ],
             [
                 "Template",
-                "Settings, File names: tokens {notebook}, {title}, {date}, {account}, with a live example. One folder level at most. Files already saved are never renamed.",
+                "Settings, File names: tokens {notebook}, {title}, {date}, {account}, {number}, with a live example. One folder level at most. {number} is the overview's place in its notebook, in the order NotebookLM made them: two digits, three from 100 (a plain name sort puts 100 before 99). For example <i>{notebook}/{number} - {title}</i> saves <i>Garden Planning / 07 - Why Raised Beds Warm Up Faster.mp3</i>. A number, once given, never changes. A new template applies to new saves only: files already saved are never renamed or moved.",
             ],
             [
                 "Quality",
@@ -725,6 +726,7 @@ def build():
             "Everything saved, newest first, a page at a time (50, 100 or 250; <b>Load more</b> on phones).",
             "Each row: <b>Play</b>, <b>Show in folder</b>, <b>Copy path</b> and <b>More actions</b> (Download again, Open notebook in NotebookLM). A row whose folder is unreachable greys its buttons out.",
             "Filters: accounts, notebooks, saved date, size, length and Owner.",
+            "Sort includes <b>Notebook order</b>: each notebook's files by their number, the order to listen in.",
         ]
     )
     S += pic(

@@ -143,21 +143,33 @@ def unique_path(folder: Path, title: str, ext: str = ".mp3") -> Path:
 DEFAULT_TEMPLATE = "{notebook}/{title}"
 
 
+def _width(number: int) -> str:
+    """Two digits, three from 100 (D-041)."""
+    from nlh import numbering
+
+    return numbering.width(number)
+
+
 def render_template(
-    template: str, *, notebook: str, title: str, date: str | None, account: str
+    template: str, *, notebook: str, title: str, date: str | None, account: str, number: int | None = None
 ) -> tuple[str | None, str]:
     """Fill a naming template (settings, ARCH-RULES 10): returns (folder name or None, file stem).
 
-    Tokens: {notebook}, {title}, {date} (YYYY-MM-DD of creation), {account}. At most one
-    folder level. Each part follows the same character rules as file names; the folder
-    is capped like a notebook folder (D-019).
+    Tokens: {notebook}, {title}, {date} (YYYY-MM-DD of creation), {account}, {number} (the
+    overview's place in its notebook, D-041: two digits, three from 100). At most one folder
+    level. Each part follows the same character rules as file names; the folder is capped like
+    a notebook folder (D-019). Without a number, {number} is left out together with the
+    separator after it, so "{number} - {title}" becomes just the title.
     """
     template = template or DEFAULT_TEMPLATE
+    if number is None:
+        template = re.sub(r"\{number\}\s*[-_.]?\s*", "", template)
     values = {
         "{notebook}": notebook or "",
         "{title}": title or "",
         "{date}": (date or "")[:10],
         "{account}": account or "",
+        "{number}": _width(number) if number is not None else "",
     }
 
     def fill(part: str) -> str:
@@ -181,13 +193,16 @@ def template_target(
     date: str | None,
     account: str,
     ext: str = ".mp3",
+    number: int | None = None,
 ) -> Path:
     """Where a new file goes under a template: folder created once and reused, no clashes.
 
     On Windows the cap (D-023) applies to the file name, and a too-deep folder is refused
     before anything is created.
     """
-    folder_part, stem = render_template(template, notebook=notebook, title=title, date=date, account=account)
+    folder_part, stem = render_template(
+        template, notebook=notebook, title=title, date=date, account=account, number=number
+    )
     folder = Path(out_dir) / folder_part if folder_part else Path(out_dir)
     room = stem_room(folder, ext)
     if room is not None and room < WIN_MIN_STEM:
@@ -205,9 +220,12 @@ def check_template_fits(
     date: str | None,
     account: str,
     ext: str = ".mp3",
+    number: int | None = None,
 ) -> None:
     """Raise PathTooLong (Windows only) before any download if the template's folder is too deep."""
-    folder_part, _stem = render_template(template, notebook=notebook, title=title, date=date, account=account)
+    folder_part, _stem = render_template(
+        template, notebook=notebook, title=title, date=date, account=account, number=number
+    )
     folder = Path(out_dir) / folder_part if folder_part else Path(out_dir)
     room = stem_room(folder, ext)
     if room is not None and room < WIN_MIN_STEM:

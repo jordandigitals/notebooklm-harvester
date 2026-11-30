@@ -175,6 +175,8 @@ def harvest_one(
     out_dir = Path(out_dir)
     if not out_dir.is_dir():
         return ItemResult(ov.artifact_id, ov.title, "failed", "The output folder does not exist.")
+    # The overview's place in its notebook (D-041), for a template with {number}; None if not numbered.
+    number = ledger.number_of(ov.artifact_id) if template and "{number}" in template else None
     try:
         # Windows path cap (D-023), checked before any download.
         if template and template != naming.DEFAULT_TEMPLATE:
@@ -185,6 +187,7 @@ def harvest_one(
                 title=ov.title,
                 date=ov.created_at,
                 account=account.label,
+                number=number,
             )
         else:
             naming.check_fits(out_dir, naming.folder_title(ov.notebook_title, ov.shared))
@@ -249,6 +252,7 @@ def harvest_one(
                 title=ov.title,
                 date=ov.created_at,
                 account=account.label,
+                number=number,
             )
         else:
             final = naming.unique_path(

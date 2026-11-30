@@ -27,12 +27,13 @@ SORTS = (
     "saved",
     "size",
     "length",
+    "number",  # Notebook order (D-041)
 )
 GROUPS = ("none", "notebook", "account", "month", "status")
 PAGE_SIZES = (50, 100, 250)
 MAX_VIEWS = 50
 MAX_TEXT = 500
-TEMPLATE_TOKENS = ("{notebook}", "{title}", "{date}", "{account}")
+TEMPLATE_TOKENS = ("{notebook}", "{title}", "{date}", "{account}", "{number}")
 
 DEFAULT_TEMPLATE = "{notebook}/{title}"
 
@@ -139,7 +140,7 @@ def validate_template(template: str) -> str:
     for token in TEMPLATE_TOKENS:
         leftover = leftover.replace(token, "")
     if "{" in leftover or "}" in leftover:
-        raise SettingsError("Use only {notebook}, {title}, {date} and {account} in the template.")
+        raise SettingsError("Use only {notebook}, {title}, {date}, {account} and {number} in the template.")
     return template
 
 

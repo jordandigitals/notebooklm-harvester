@@ -661,6 +661,7 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
             library[acct.id] = fresh
             cached_at.pop(acct.id, None)
             led.save_listing(acct.id, _dump_listing(fresh))
+            led.assign_numbers(fresh)  # D-041: new overviews get their numbers on a fresh read
             n = sum(len(o) for _nb, o in fresh)
             job.message = f"{len(fresh)} notebooks, {n} audio overviews."
 
@@ -743,6 +744,7 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
                         led, acct, lambda: adapter.list_library(acct.profile_name, job.lines.append)
                     )
                     led.save_listing(account_id, _dump_listing(library[account_id]))
+                    led.assign_numbers(library[account_id])
             known = {ov.artifact_id: ov for _nb, ovs in library[account_id] for ov in ovs}
             r = harvest.scan_folder(led, acct, Path(acct.output_dir), known, job.lines.append)
             job.message = (
@@ -772,6 +774,7 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
         harvested = {h.artifact_id: h for h in led.harvests()}
         attempts = led.last_attempts()
         positions = led.positions()  # resume playback (P2-J): valid, non-zero positions only
+        nums = led.numbers()  # overview numbering (D-041)
         rows, never = [], []
         for a in accts:
             if not ensure_listing(a.id):
@@ -801,6 +804,8 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
                             "size_bytes": h.size_bytes if h else None,
                             "duration_s": h.duration_s if h else None,
                             "position_s": positions.get(h.id, 0.0) if h else 0.0,
+                            "number": (nums.get(ov.artifact_id) or {}).get("number"),
+                            "number_guessed": bool((nums.get(ov.artifact_id) or {}).get("guessed")),
                             "origin": h.origin if h else None,
                             "clash": bool(h and _CLASH.search(Path(h.saved_path).stem)),
                             "last_error": (attempts.get(ov.artifact_id) or {}).get("message")
@@ -949,6 +954,7 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
             "title": "Why Raised Beds Warm Up Faster?",
             "date": "2026-11-14",
             "account": "Work account",
+            "number": 7,
         }
         folder, stem = naming.render_template(template, **sample)
         return jsonify(path=(f"{folder}/" if folder else "") + stem + ".mp3", sample=sample)
@@ -982,9 +988,23 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
             f"Ledger schema: {led.conn.execute('PRAGMA user_version').fetchone()[0]}",
             f"Resume playback: {'on' if led.positions_ok else 'off (the copy before the upgrade failed)'}",
         ]
+        ns = led.number_stats()
+        if ns["available"]:
+            lines.append(
+                f"Overview numbers: {ns['numbered']} in {ns['notebooks']} notebooks "
+                f"(order guessed inside a batch: {ns['guessed']}; "
+                f"found late, out of order: {ns['out_of_order']})"
+            )
+        else:
+            lines.append("Overview numbers: off (the copy before the upgrade failed)")
         if led.backup_path().exists():
             lines.append(
                 f"Ledger copy from before the v5 upgrade: {led.backup_path()} "
+                "(safe to delete by hand once you are happy with this version)"
+            )
+        if led.backup_v6_path().exists():
+            lines.append(
+                f"Ledger copy from before the v6 upgrade: {led.backup_v6_path()} "
                 "(safe to delete by hand once you are happy with this version)"
             )
         return jsonify(text=redact("\n".join(lines)))
@@ -999,6 +1019,7 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
             (artifact_id,),
         ).fetchall()
         out = {"artifact_id": artifact_id, "attempts": [dict(r) for r in attempts], "saved": None}
+        out["number"] = led.numbers().get(artifact_id)  # D-041: number, guessed, out_of_order
         if h:
             out["saved"] = history_row(h, {a.id: a for a in led.accounts()})
             if h.file_present:
@@ -1100,9 +1121,10 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
                     roles[nb.id] = nb.role
         return roles
 
-    def history_row(h, accts: dict, roles: dict | None = None) -> dict:
+    def history_row(h, accts: dict, roles: dict | None = None, nums: dict | None = None) -> dict:
         acct = accts.get(h.account_id)
         role = (roles or {}).get(h.notebook_id, "unknown")
+        num = (nums if nums is not None else led.numbers()).get(h.artifact_id) or {}
         present = h.file_present
         ok, why = playable(h, acct) if present else (False, "")
         return {
@@ -1129,6 +1151,8 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
             "play_reason": why,
             "sha256": h.sha256,
             "position_s": led.position(h) if present else 0.0,  # resume playback (P2-J)
+            "number": num.get("number"),  # overview numbering (D-041)
+            "number_guessed": bool(num.get("guessed")),
         }
 
     @app.get("/api/history/page")
@@ -1150,12 +1174,13 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
         if request.args.get("shared") in ("yes", "no"):
             f.update(shared_ids=shared_ids, shared=request.args["shared"])
         rows, total = led.history_page(f, sort, page, size)
+        nums = led.numbers()
         return jsonify(
             total=total,
             page=page,
             size=size,
             shared_counts=counts,
-            rows=[history_row(h, accts, roles) for h in rows],
+            rows=[history_row(h, accts, roles, nums) for h in rows],
         )
 
     @app.get("/api/history/notebooks")

@@ -58,7 +58,7 @@ export async function renderSettings() {
 
   // naming
   const naming = section("File names",
-    "How new files are named inside each account's folder. Tokens: {notebook}, {title}, {date}, {account}. One folder level at most, written as folder/file. Files already saved are never renamed.");
+    "How new files are named inside each account's folder. Tokens: {notebook}, {title}, {date}, {account}, {number} (the overview's place in its notebook, in the order NotebookLM made them). One folder level at most, written as folder/file. Files already saved are never renamed.");
   const tlab = el("label", "field", "Template");
   const tin = el("input", "input");
   tin.value = st.naming_template;

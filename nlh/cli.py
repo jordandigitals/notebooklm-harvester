@@ -112,6 +112,7 @@ def cmd_harvest(ledger: Ledger, a) -> int:
     if a.out:
         ledger.update_account(acct.id, output_dir=str(out))
     lib = adapter.list_library(acct.profile_name)
+    ledger.assign_numbers(lib)  # D-041: numbers before saving, for a {number} template
     ovs = [ov for _nb, items in lib for ov in items]
     if a.artifact:
         wanted = tuple(a.artifact)

@@ -201,6 +201,36 @@ def _tone(dest: Path, seconds: float = 3.0) -> None:
     )
 
 
+SERIES_NOTEBOOK = "demo-series-00001"
+
+
+def series_listing():
+    """A made-up notebook for numbering (D-041), listed newest first as NotebookLM does:
+    one overview on its own, then a batch made in the same second whose prompts named parts 1 to 3
+    (exact order), then a same-second batch where one prompt named no part (order guessed).
+    Expected numbers: Harbour Lights 1; Tides 2, Charts 3, Keepers 4; then 5, 6, 7 guessed."""
+    from nlh import adapter
+
+    nb = adapter.Notebook(SERIES_NOTEBOOK, "Demo series: Coast and Sea", None, "owner")
+    t0 = BASE_DATE - timedelta(days=3)
+    a = (t0 + timedelta(days=1)).isoformat()
+    b = (t0 + timedelta(days=2)).isoformat()
+    spec = [  # (artifact id, title, created, part), in listing order (newest first)
+        ("demo-series-b3", "Storm Season at Sea", b, None),
+        ("demo-series-b2", "Fishing Fleets at Dawn", b, 2),
+        ("demo-series-b1", "Salt Marsh Birds", b, 1),
+        ("demo-series-a2", "Charting the Coast", a, 2),
+        ("demo-series-a3", "Lighthouse Keepers", a, 3),
+        ("demo-series-a1", "Tides and Harbours", a, 1),
+        ("demo-series-00", "Harbour Lights", t0.isoformat(), None),
+    ]
+    ovs = [
+        adapter.AudioOverview(aid, title, nb.id, nb.title, created, "completed", "owner", part, i)
+        for i, (aid, title, created, part) in enumerate(spec)
+    ]
+    return nb, ovs
+
+
 def seed(ledger, rows: list[DemoRow] | None = None) -> None:
     """Fill a fresh demo ledger: accounts, listings, saved files and attempts."""
     from nlh import adapter, media, naming, paths
@@ -250,9 +280,13 @@ def seed(ledger, rows: list[DemoRow] | None = None) -> None:
                 r.artifact_id, r.title, r.notebook_id, r.notebook_title, r.created_at, status, role
             )
         )
+    if os.environ.get("NLH_DEMO_SERIES") == "1":  # tests and screenshots of numbering (D-041)
+        nb, ovs = series_listing()
+        by_account.setdefault(0, {})[nb.id] = (nb, ovs)
     for i, acct in enumerate(accts):
         listing = list(by_account.get(i, {}).values())
         ledger.save_listing(acct.id, _dump_listing(listing))
+        ledger.assign_numbers(listing)  # as a fresh read would (D-041)
     for r in rows:
         acct = accts[r.account]
         if r.status in ("saved", "saved_but_missing", "folder_unreachable"):

@@ -137,6 +137,9 @@ export function comparator(sort) {
     case "saved": return by((r) => r.saved_at || "", -1);
     case "size": return by((r) => r.size_bytes ?? -1, -1);
     case "length": return by((r) => r.duration_s ?? -1, -1);
+    // Notebook order (D-041): each notebook's overviews by their number; unnumbered ones after, oldest first.
+    case "number": return by((r) => fold(r.notebook) + "\u0000" + (r.notebook_id || "") + "\u0000"
+      + (r.number != null ? String(r.number).padStart(6, "0") : "999999" + (r.created_at || "")));
     default: return by((r) => r.created_at || "", -1);
   }
 }

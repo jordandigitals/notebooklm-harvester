@@ -80,6 +80,20 @@ export function size(bytes) {
   return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
 }
 
+/** An overview's number in its notebook (D-041): two digits, three from 100. */
+export function numberText(n) {
+  if (n === null || n === undefined) return "";
+  return n < 100 ? String(n).padStart(2, "0") : String(n);
+}
+
+/** The number shown before a title on Library and History rows, or null when there is none. */
+export function numberBadge(r) {
+  if (r.number === null || r.number === undefined) return null;
+  const s = el("span", "rnum", numberText(r.number));
+  s.title = r.number_guessed ? "Number in this notebook (order inside its batch was guessed)" : "Number in this notebook";
+  return s;
+}
+
 /** "1 thing" or "3 things". */
 export function plural(n, one, many = `${one}s`) { return `${n.toLocaleString()} ${n === 1 ? one : many}`; }
 

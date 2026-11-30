@@ -19,7 +19,7 @@ from nlh.log import get_logger
 
 log = get_logger()
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
@@ -128,6 +128,23 @@ CREATE TABLE IF NOT EXISTS play_positions (
 # Taken once, with SQLite's own backup call, before the first upgrade to schema v5 (standing
 # decision: a copy before every schema change). Never overwritten and never removed by the app.
 BACKUP_BEFORE_V5 = "ledger-before-v5.db"
+BACKUP_BEFORE_V6 = "ledger-before-v6.db"  # same rule, before the v6 upgrade (ARCH-RULES 16)
+
+# Schema v6 (overview numbering, D-041). One row per overview ever seen, numbered per notebook in
+# NotebookLM creation order. Rows are never changed or deleted: a number is never given again,
+# and an overview deleted in NotebookLM keeps its row, so its number stays retired.
+NUMBER_SCHEMA = """
+CREATE TABLE IF NOT EXISTS overview_numbers (
+  artifact_id    TEXT PRIMARY KEY,
+  notebook_id    TEXT NOT NULL,
+  number         INTEGER NOT NULL,
+  created_at     TEXT,
+  guessed        INTEGER NOT NULL DEFAULT 0,
+  out_of_order   INTEGER NOT NULL DEFAULT 0,
+  assigned_at    TEXT NOT NULL,
+  UNIQUE (notebook_id, number)
+);
+"""
 
 # Resume rules (P2-J, confirmed values).
 IGNORE_UNDER_S = 10.0  # a position this early counts as unplayed
@@ -214,7 +231,10 @@ class Ledger:
         self._migrate()
         c.executescript(STUDIO_SCHEMA)  # v3 -> v4: new tables only, existing rows untouched
         self.positions_ok = self._upgrade_v5()  # False: the copy failed, stay v4, resume off
-        c.execute(f"PRAGMA user_version = {SCHEMA_VERSION if self.positions_ok else 4}")
+        # v6 only on top of v5; False: its copy failed, numbering is off and the app still starts.
+        self.numbers_ok = self.positions_ok and self._upgrade_v6()
+        version = SCHEMA_VERSION if self.numbers_ok else 5 if self.positions_ok else 4
+        c.execute(f"PRAGMA user_version = {version}")
         c.commit()
 
     @property
@@ -270,6 +290,37 @@ class Ledger:
                 return False
             log.info("ledger: copied to %s before the v5 upgrade", target.name)
         c.executescript(POSITION_SCHEMA)
+        return True
+
+    def backup_v6_path(self) -> Path:
+        """Where the copy taken before the v6 upgrade lives (beside the ledger)."""
+        return Path(self.path).parent / BACKUP_BEFORE_V6
+
+    def _upgrade_v6(self) -> bool:
+        """v5 -> v6: copy the ledger first (only if it holds rows), then add the numbers table.
+        Same rules as v5: the copy is taken once, never overwritten; if it fails, numbering is off
+        for this start and the next start tries again."""
+        c = self.conn
+        if c.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'overview_numbers'"
+        ).fetchone():
+            return True
+        has_rows = any(
+            c.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()  # noqa: S608 (fixed names)
+            for table in ("accounts", "harvests", "attempts")
+        )
+        target = self.backup_v6_path()
+        if has_rows and not target.exists():
+            try:
+                self._copy_to(target)
+            except (sqlite3.Error, OSError) as exc:
+                log.info(
+                    "ledger: copy before the v6 upgrade failed (%s); numbering is off this start",
+                    type(exc).__name__,
+                )
+                return False
+            log.info("ledger: copied to %s before the v6 upgrade", target.name)
+        c.executescript(NUMBER_SCHEMA)
         return True
 
     def _copy_to(self, target: Path) -> None:
@@ -524,7 +575,22 @@ class Ledger:
         "size_asc": "h.size_bytes ASC, h.id ASC",
         "length_desc": "h.duration_s DESC, h.id DESC",
         "length_asc": "h.duration_s ASC, h.id ASC",
+        # Notebook order (D-041): each notebook's files by their number; files without a number
+        # (numbering off, or not yet listed) after the numbered ones, by creation time.
+        "number_asc": "fold(h.notebook_title) ASC, h.notebook_id ASC, (n.number IS NULL) ASC, n.number ASC, "
+        "h.created_at ASC, h.id ASC",
     }
+
+    def _order_and_join(self, sort: str) -> tuple[str, str]:
+        """ORDER BY text and the extra join it needs. Notebook order falls back to the notebook
+        sort when the numbers table is not there (its upgrade copy failed)."""
+        if sort == "number_asc":
+            if self.numbers_ok:
+                return self.HISTORY_SORTS[
+                    sort
+                ], " LEFT JOIN overview_numbers n ON n.artifact_id = h.artifact_id"
+            sort = "notebook_asc"
+        return self.HISTORY_SORTS.get(sort, self.HISTORY_SORTS["saved_desc"]), ""
 
     def _history_where(self, f: dict) -> tuple[str, list]:
         """WHERE clause for history filters; every value is a bound parameter."""
@@ -566,9 +632,9 @@ class Ledger:
 
     def history_page(self, f: dict, sort: str = "saved_desc", page: int = 1, size: int = 50):
         """One page of history rows plus the total count (LIMIT and OFFSET over indexed columns)."""
-        order = self.HISTORY_SORTS.get(sort, self.HISTORY_SORTS["saved_desc"])
+        order, join = self._order_and_join(sort)
         where, args = self._history_where(f)
-        base = f"FROM harvests h LEFT JOIN accounts a ON a.id = h.account_id WHERE {where}"
+        base = f"FROM harvests h LEFT JOIN accounts a ON a.id = h.account_id{join} WHERE {where}"
         total = self.conn.execute(f"SELECT COUNT(*) {base}", args).fetchone()[0]
         size = max(1, min(int(size), 250))
         page = max(1, int(page))
@@ -579,10 +645,10 @@ class Ledger:
 
     def history_all(self, f: dict, sort: str = "saved_desc") -> list[Harvest]:
         """Every row matching the filters (export and statistics use the whole set)."""
-        order = self.HISTORY_SORTS.get(sort, self.HISTORY_SORTS["saved_desc"])
+        order, join = self._order_and_join(sort)
         where, args = self._history_where(f)
         rows = self.conn.execute(
-            f"SELECT h.* FROM harvests h LEFT JOIN accounts a ON a.id = h.account_id WHERE {where} "
+            f"SELECT h.* FROM harvests h LEFT JOIN accounts a ON a.id = h.account_id{join} WHERE {where} "
             f"ORDER BY {order}",
             args,
         ).fetchall()
@@ -600,6 +666,87 @@ class Ledger:
             args,
         ).fetchone()
         return {"saved": r["saved"] or 0, "failed": r["failed"] or 0, "avg_download_s": r["avg_dl"]}
+
+    # ------------------------------------------------------------ overview numbers (D-041)
+
+    def assign_numbers(self, listing) -> int:
+        """Give a number to every overview in a fresh listing that has none yet; returns how many.
+
+        Per notebook, new overviews are numbered after the highest number given so far, oldest
+        first (nlh.numbering decides the order and marks guessed tie groups). Existing numbers
+        are never changed; an overview older than the newest already numbered is marked out of order.
+        """
+        if not self.numbers_ok:
+            return 0
+        from nlh import numbering
+
+        added = 0
+        with self.transaction() as c:
+            for nb, ovs in listing:
+                if not ovs:
+                    continue
+                rows = c.execute(
+                    "SELECT artifact_id, number, created_at FROM overview_numbers WHERE notebook_id = ?",
+                    (nb.id,),
+                ).fetchall()
+                have = {r["artifact_id"] for r in rows}
+                fresh = [o for o in ovs if o.artifact_id not in have]
+                if not fresh:
+                    continue
+                top = max((r["number"] for r in rows), default=0)
+                newest = max((r["created_at"] for r in rows if r["created_at"]), default=None)
+                for ov, guessed in numbering.order_new(fresh, numbering.newest_first(ovs)):
+                    top += 1
+                    late = bool(newest and ov.created_at and ov.created_at < newest)
+                    c.execute(
+                        "INSERT INTO overview_numbers (artifact_id, notebook_id, number, created_at, "
+                        "guessed, out_of_order, assigned_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (ov.artifact_id, nb.id, top, ov.created_at, int(guessed), int(late), now()),
+                    )
+                    if late:
+                        log.info("numbering: overview found late, given number %d out of order", top)
+                    added += 1
+        return added
+
+    def numbers(self) -> dict[str, dict]:
+        """Every stored number by artifact id: {"number", "guessed", "out_of_order"}."""
+        if not self.numbers_ok:
+            return {}
+        return {
+            r["artifact_id"]: {
+                "number": r["number"],
+                "guessed": bool(r["guessed"]),
+                "out_of_order": bool(r["out_of_order"]),
+            }
+            for r in self.conn.execute(
+                "SELECT artifact_id, number, guessed, out_of_order FROM overview_numbers"
+            )
+        }
+
+    def number_of(self, artifact_id: str) -> int | None:
+        """The stored number of one overview, or None."""
+        if not self.numbers_ok:
+            return None
+        r = self.conn.execute(
+            "SELECT number FROM overview_numbers WHERE artifact_id = ?", (artifact_id,)
+        ).fetchone()
+        return r["number"] if r else None
+
+    def number_stats(self) -> dict:
+        """Counts for diagnostics (no titles, no prompts)."""
+        if not self.numbers_ok:
+            return {"available": False}
+        r = self.conn.execute(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(guessed), 0) AS g, COALESCE(SUM(out_of_order), 0) AS o, "
+            "COUNT(DISTINCT notebook_id) AS nb FROM overview_numbers"
+        ).fetchone()
+        return {
+            "available": True,
+            "numbered": r["n"],
+            "guessed": r["g"],
+            "out_of_order": r["o"],
+            "notebooks": r["nb"],
+        }
 
     # ------------------------------------------------------------ listing cache
 

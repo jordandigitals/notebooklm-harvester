@@ -140,7 +140,7 @@ def test_v4_to_v5_keeps_every_row_and_takes_one_copy(v4):
     led = ledger_mod.Ledger(v4)
     try:
         assert led.positions_ok
-        assert version(v4) == 5
+        assert version(v4) == ledger_mod.SCHEMA_VERSION
         assert has_positions_table(v4)
     finally:
         led.close()
@@ -157,7 +157,7 @@ def test_v4_to_v5_keeps_every_row_and_takes_one_copy(v4):
 def test_empty_ledger_takes_no_copy(home):
     led = ledger_mod.Ledger()
     try:
-        assert led.positions_ok and version(led.path) == 5
+        assert led.positions_ok and version(led.path) == ledger_mod.SCHEMA_VERSION
         assert not led.backup_path().exists()
     finally:
         led.close()
@@ -168,7 +168,7 @@ def test_an_existing_copy_is_never_overwritten(v4):
     copy.write_bytes(b"an earlier copy")
     led = ledger_mod.Ledger(v4)
     try:
-        assert led.positions_ok and version(v4) == 5
+        assert led.positions_ok and version(v4) == ledger_mod.SCHEMA_VERSION
     finally:
         led.close()
     assert copy.read_bytes() == b"an earlier copy"
@@ -201,7 +201,7 @@ def test_a_failed_copy_skips_the_upgrade_and_resume_is_off(v4, monkeypatch, tmp_
     monkeypatch.undo()  # next start: the copy works, the upgrade happens
     led = ledger_mod.Ledger(v4)
     try:
-        assert led.positions_ok and version(v4) == 5
+        assert led.positions_ok and version(v4) == ledger_mod.SCHEMA_VERSION
     finally:
         led.close()
 
@@ -245,7 +245,7 @@ def test_old_app_on_a_v5_ledger_then_new_app_again(v4):
     assert table_hashes(v4) == data_v5
     led = ledger_mod.Ledger(v4)  # the new app again
     try:
-        assert led.positions_ok and version(v4) == 5
+        assert led.positions_ok and version(v4) == ledger_mod.SCHEMA_VERSION
         assert led.position(led.harvest("art1")) == 600.0
     finally:
         led.close()

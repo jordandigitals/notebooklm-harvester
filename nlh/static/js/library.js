@@ -2,7 +2,7 @@
 // The whole cached listing stays in memory; search and filters run over all of it, and
 // only the rows in view (plus a buffer) exist in the page (pagination ruling 2026-11-14).
 import { api } from "./api.js";
-import { $, el, icon, button, pill, show, shortDate, duration, size, plural, STATUS_TEXT, role } from "./dom.js";
+import { $, el, icon, button, pill, show, shortDate, duration, size, plural, STATUS_TEXT, role, numberBadge } from "./dom.js";
 import { toast, confirmDialog, promptDialog, popover, closePopover } from "./ui.js";
 import { openDrawer } from "./drawer.js";
 import { marker } from "./player.js";
@@ -315,6 +315,8 @@ function renderRow(r, i) {
   }
   const body = el("div", "rbody");
   const title = el("div", "rtitle");
+  const num = numberBadge(r);
+  if (num) title.append(num);
   title.append(highlighted(r.title));
   title.title = r.title;
   const meta = el("div", "rmeta");

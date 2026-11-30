@@ -92,6 +92,10 @@ class AudioOverview:
     created_at: str | None
     status: str
     notebook_role: str = "unknown"  # the notebook's role for this account (see Notebook.role)
+    # Numbering (D-041): a part number read from the generation prompt in memory (the prompt text
+    # itself is never kept), and the overview's place in NotebookLM's listing of its notebook.
+    part: int | None = None
+    list_index: int = 0
 
     @property
     def shared(self) -> bool:
@@ -367,8 +371,15 @@ def list_notebooks(profile_name: str) -> list[Notebook]:
     return _run(go())
 
 
-def _overview(a, nb: Notebook) -> AudioOverview:
-    """Convert a library artifact into an AudioOverview."""
+def _overview(a, nb: Notebook, index: int = 0) -> AudioOverview:
+    """Convert a library artifact into an AudioOverview. The generation prompt comes in the same
+    listing row (no extra request); only a part number is taken from it, never the text."""
+    from nlh import numbering
+
+    try:
+        part = numbering.parse_part(getattr(a, "generation_prompt", None))
+    except Exception:  # a prompt that will not parse never breaks a listing
+        part = None
     return AudioOverview(
         artifact_id=a.id,
         title=a.title or nb.title,
@@ -377,6 +388,8 @@ def _overview(a, nb: Notebook) -> AudioOverview:
         created_at=_iso(a.created_at),
         status=STATUS_NAMES.get(int(a.status), "unknown"),
         notebook_role=nb.role,
+        part=part,
+        list_index=index,
     )
 
 
@@ -397,7 +410,7 @@ def list_library(
                     on_progress(f"Reading notebook {i + 1} of {len(notebooks)}")
                 await asyncio.sleep(LIST_SPACING_S)
                 arts = await _with_backoff(lambda nb_id=nb.id: client.artifacts.list_audio(nb_id))
-                out.append((nb, [_overview(a, nb) for a in arts]))
+                out.append((nb, [_overview(a, nb, j) for j, a in enumerate(arts)]))
         return out
 
     return _run(go())
@@ -409,7 +422,7 @@ def list_audio_overviews(profile_name: str, notebook: Notebook) -> list[AudioOve
     async def go():
         async with _client(profile_name) as client:
             arts = await _with_backoff(lambda: client.artifacts.list_audio(notebook.id))
-            return [_overview(a, notebook) for a in arts]
+            return [_overview(a, notebook, j) for j, a in enumerate(arts)]
 
     return _run(go())
 

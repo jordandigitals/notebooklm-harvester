@@ -357,12 +357,12 @@ def register(app, led: Ledger, worker, get_account, body, account_listing) -> No
         if row["state"] != "needs_review":
             return jsonify(error="Only an overview that needs checking can be checked."), 400
         acct = get_account(row["account_id"])
+        nb = adapter.Notebook(row["notebook_id"], row["notebook_title"], None)
         try:
-            ovs = adapter.list_audio_overviews(
-                acct.profile_name, adapter.Notebook(row["notebook_id"], row["notebook_title"], None)
-            )
+            ovs = adapter.list_audio_overviews(acct.profile_name, nb)
         except adapter.AdapterError as exc:
             return jsonify(error=exc.message), 502
+        led.assign_numbers([(nb, ovs)])  # D-041: a fresh read of the whole notebook
         linked = led.linked_task_ids()
         since = datetime.fromisoformat(row["submitted_at"]) - timedelta(minutes=2)
         candidates = [

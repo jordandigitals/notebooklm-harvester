@@ -184,6 +184,8 @@ button, input, select { font: inherit; color: inherit; }
 .rmeta > span { overflow: hidden; text-overflow: ellipsis; }
 .rmeta .sep { flex: none; }
 .rbadge { flex: none; font-size: 0.72rem; padding: 1px 6px; border-radius: 4px; background: var(--surface-2); color: var(--ink-2); font-weight: 600; }
+/* An overview's number in its notebook (D-041), in front of the title on Library and History rows. */
+.rnum { display: inline-block; min-width: 2.2em; margin-right: 6px; padding: 0 4px; border-radius: 4px; background: var(--surface-2); color: var(--ink-2); font-size: 0.78em; font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; vertical-align: 1px; }
 .rright { display: flex; align-items: center; gap: var(--s2); }
 mark { background: var(--mark); color: inherit; border-radius: 2px; padding: 0 1px; }
 .empty { padding: var(--s8) var(--s4); text-align: center; color: var(--ink-2); display: grid; gap: var(--s3); justify-items: center; }
