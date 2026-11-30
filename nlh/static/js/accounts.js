@@ -4,7 +4,7 @@ import { $, el, icon, button, pill, show, plural } from "./dom.js";
 import { toast, dialog } from "./ui.js";
 import { lib, apply, renderFilters } from "./library.js";
 
-export const acctState = { windows: false, interactive: true, startJob: null, busy: () => false, defaultOutput: "", cardOpen: false, saveCardOpen: () => {} };
+export const acctState = { windows: false, interactive: true, startJob: null, busy: () => false, sessionBusy: () => false, defaultOutput: "", cardOpen: false, saveCardOpen: () => {} };
 
 /** Draw the sidebar account list. */
 export function renderAccountList() {
@@ -81,6 +81,7 @@ export function renderAccountCard() {
   // Without a folder the card stays open: harvesting needs one, so that step is never hidden.
   const card = el("div", "account-card");
   const busy = acctState.busy();
+  const sessionBusy = acctState.sessionBusy();
   const needsFolder = !a.output_dir;
   const head = el("div", "head");
   const name = el("input", "name");
@@ -100,7 +101,7 @@ export function renderAccountCard() {
   head.append(refresh);
   if (a.status !== "ok") {
     const again = button("Sign in again", { cls: "btn btn-sm btn-primary" });
-    again.disabled = busy;
+    again.disabled = sessionBusy; // sign-ins run in their own lane, even during a harvest (D-042)
     again.addEventListener("click", () => acctState.startJob(api(`/api/accounts/${a.id}/signin`, { method: "POST" })));
     head.append(again);
   }
@@ -124,7 +125,7 @@ export function renderAccountCard() {
   more.hidden = !open;
   more.append(el("p", "hint", [a.email, a.chrome_profile ? `Chrome ${a.chrome_profile}` : "Signed in directly"].filter(Boolean).join(" · ")));
   const check = button("Check sign-in", { cls: "btn btn-sm btn-ghost" });
-  check.disabled = busy;
+  check.disabled = sessionBusy;
   check.addEventListener("click", () => acctState.startJob(api(`/api/accounts/${a.id}/check`, { method: "POST" })));
   const folder = el("div", "folder");
   folder.append(icon("folder"), el("span", "", "Save to"), el("code", "", a.output_dir || "No folder chosen"));
@@ -211,7 +212,7 @@ export async function toggleChromeRoute() {
 export async function continueWithGoogle() {
   const msg = $("signin-msg");
   msg.textContent = "";
-  if (acctState.busy()) return;
+  if (acctState.sessionBusy()) return;
   let job;
   try {
     job = await api("/api/accounts/signin", { method: "POST", body: { label: $("signin-label").value } });
@@ -248,7 +249,7 @@ export async function loadChromeProfiles() {
       const who = el("div", "who");
       who.append(el("span", "", p.email), el("span", "hint", p.name));
       const b = button(p.added ? "Added" : "Add", { cls: "btn btn-sm" });
-      b.disabled = p.added || acctState.busy();
+      b.disabled = p.added || acctState.sessionBusy();
       if (!p.added) b.setAttribute("aria-label", `Add ${p.email}`);
       b.addEventListener("click", () => acctState.startJob(api("/api/accounts/chrome", { method: "POST", body: { folder: p.folder } }), { add: true }));
       row.append(who, b);
