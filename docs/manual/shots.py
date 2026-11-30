@@ -400,7 +400,7 @@ def capture(s: Shots):
         pg,
         "16-settings-naming",
         marks=[
-            (".set-card:has(h2:has-text('File names')) input", 1, "top"),
+            (".set-card:has(h2:has-text('File names')) input.input", 1, "top"),
             (".set-card:has(h2:has-text('File names')) .preview", 2, "left"),
         ],
         crop=[".set-card:has(h2:has-text('Appearance'))", ".set-card:has(h2:has-text('File names'))"],

@@ -695,7 +695,7 @@ def build():
             ],
             [
                 "Template",
-                "Settings, File names: tokens {notebook}, {title}, {date}, {account}, {number}, with a live example. One folder level at most. {number} is the overview's place in its notebook, in the order NotebookLM made them: two digits, three from 100 (a plain name sort puts 100 before 99). For example <i>{notebook}/{number} - {title}</i> saves <i>Garden Planning / 07 - Why Raised Beds Warm Up Faster.mp3</i>. A number, once given, never changes. A new template applies to new saves only: files already saved are never renamed or moved.",
+                "Settings, File names: tokens {notebook}, {title}, {date}, {account}, {number}, with a live example. One folder level at most. {number} is the overview's place in its notebook, in the order NotebookLM made them: two digits, three from 100 (a plain name sort puts 100 before 99). For example <i>{notebook}/{number} - {title}</i> saves <i>Garden Planning / 07 - Why Raised Beds Warm Up Faster.mp3</i>. The box <b>Number new files in the order NotebookLM made them</b> does this in one click, and unticking it takes the number out again. A number, once given, never changes. A new template applies to new saves only: files already saved are never renamed or moved.",
             ],
             [
                 "Quality",
