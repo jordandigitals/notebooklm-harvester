@@ -143,3 +143,21 @@ def test_history_notebook_order(browser, server):
     texts = page.locator(".htable tbody tr .ht").all_inner_texts()
     assert any(t.replace(" ", "").startswith("04Lighthouse") for t in texts), texts
     ctx.close()
+
+
+def test_settings_checkbox_turns_numbering_on_and_off(browser, server):
+    """Jordan's request (2026-11-30): numbering on or off in one click, stored in the template."""
+    post(server, "/api/settings", {"naming_template": "{notebook}/{title}"})
+    ctx = browser.new_context(viewport={"width": 1440, "height": 900}, bypass_csp=True)
+    page = ctx.new_page()
+    page.goto(server.url + "&v=settings")
+    page.wait_for_selector("#number-files")
+    assert not page.is_checked("#number-files")
+    page.check("#number-files")
+    page.wait_for_timeout(500)
+    assert server.api("/api/settings")["naming_template"] == "{notebook}/{number} - {title}"
+    assert "07 - " in page.locator(".preview").inner_text()
+    page.uncheck("#number-files")
+    page.wait_for_timeout(500)
+    assert server.api("/api/settings")["naming_template"] == "{notebook}/{title}"
+    ctx.close()

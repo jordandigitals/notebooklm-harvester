@@ -78,12 +78,30 @@ export async function renderSettings() {
       tsave.disabled = tin.value === prefs.settings.naming_template;
     } catch (e) { err.textContent = e.message; preview.replaceChildren(); tsave.disabled = true; }
   };
-  tin.addEventListener("input", () => { clearTimeout(t); t = setTimeout(refreshPreview, 200); });
+  // Numbering on or off in one click (D-041): adds or removes "{number} - " in front of the file part.
+  const numLab = el("label", "check");
+  const numBox = el("input");
+  numBox.type = "checkbox";
+  numBox.id = "number-files";
+  numBox.checked = tin.value.includes("{number}");
+  numBox.addEventListener("change", async () => {
+    let tpl = tin.value.trim() || "{notebook}/{title}";
+    if (numBox.checked && !tpl.includes("{number}")) {
+      const cut = tpl.lastIndexOf("/");
+      tpl = cut >= 0 ? `${tpl.slice(0, cut + 1)}{number} - ${tpl.slice(cut + 1)}` : `{number} - ${tpl}`;
+    } else if (!numBox.checked) {
+      tpl = tpl.replace(/\{number\}\s*[-_.]?\s*/g, "");
+    }
+    tin.value = tpl;
+    if (await save({ naming_template: tpl }, numBox.checked ? "New files will be numbered." : "New files will not be numbered.")) refreshPreview();
+  });
+  numLab.append(numBox, el("span", "lbl", "Number new files in the order NotebookLM made them"));
+  tin.addEventListener("input", () => { numBox.checked = tin.value.includes("{number}"); clearTimeout(t); t = setTimeout(refreshPreview, 200); });
   tsave.addEventListener("click", async () => { if (await save({ naming_template: tin.value.trim() }, "File name template saved.")) refreshPreview(); });
-  reset.addEventListener("click", () => { tin.value = "{notebook}/{title}"; refreshPreview(); });
+  reset.addEventListener("click", () => { tin.value = "{notebook}/{title}"; numBox.checked = false; refreshPreview(); });
   const trow = el("div", "row");
   trow.append(tsave, reset);
-  naming.append(tlab, preview, err, trow);
+  naming.append(numLab, tlab, preview, err, trow);
   if (acctState.windows) naming.append(el("p", "hint", "On Windows long titles are shortened so the full path stays under 240 characters."));
   refreshPreview();
 
