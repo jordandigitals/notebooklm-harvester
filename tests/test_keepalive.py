@@ -323,3 +323,33 @@ def test_poke_only_opens_and_closes_the_library_client(monkeypatch, tmp_path):
     adapter.keepalive_poke("p1")
     assert seen == ["open", "close"]
     assert session.stat().st_mtime_ns == before
+
+
+def test_a_poke_runs_while_another_accounts_job_runs(ledger):
+    """D-043a check a: only a job for the same account holds a poke back."""
+    own, _c, _o = accounts(ledger)
+    poked = []
+    k, w, _clock = make(ledger, lambda a: poked.append(a.id))
+    started, release = threading.Event(), threading.Event()
+    w.submit("harvest", "Harvest of another account", held(started, release), own.id + 100)
+    assert started.wait(2)
+    assert k.tick() == "ok" and poked == [own.id]
+    release.set()
+
+
+def test_an_expired_poke_is_logged_once_and_not_counted_as_a_failure(ledger, caplog):
+    """D-043a check b: one expiry line (from the read path), Sign in again, poking stops, no backoff count."""
+    from nlh import accounts as acc
+
+    own, _c, _o = accounts(ledger)
+
+    def expired_through_read_path(a):
+        acc.with_session(ledger, a, lambda: (_ for _ in ()).throw(AdapterError("expired", "needs_sign_in")))
+
+    k, _w, _clock = make(ledger, expired_through_read_path)
+    with caplog.at_level(logging.INFO, logger="nlh"):
+        assert k.tick() == "expired"
+    lines = [r.getMessage() for r in caplog.records if "expired" in r.getMessage()]
+    assert len(lines) == 1 and lines[0].startswith(f"account {own.id} session expired")
+    assert ledger.account(own.id).last_status == "needs_sign_in"
+    assert k.states[own.id].failures == 0 and k.states[own.id].stopped

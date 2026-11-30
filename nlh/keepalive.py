@@ -124,12 +124,12 @@ class Keepalive:
             self.poke(acct)
         except AdapterError as exc:
             st.last_at = _utc_now()
-            if exc.state == "needs_sign_in":  # expired: stop at once; the account now shows Sign in again
+            if exc.state == "needs_sign_in":
+                # Expired (D-043a check b): stop at once, not a transient failure. The read path has already
+                # marked the account "Sign in again" and written the one log line for it
+                # ("account N session expired; last good read at T"), so nothing more is logged here.
                 st.last_result, st.failures, st.stopped = "expired", 0, True
                 st.stopped_at_checked = (self.led.account(acct.id) or acct).last_checked
-                log.info(
-                    "keepalive account %d: session expired, poking stopped until it signs in again", acct.id
-                )
                 return "expired"
             return self._failed(acct, st)
         except Exception:  # anything else counts as a failed poke, never a crash of the schedule
