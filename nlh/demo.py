@@ -430,6 +430,7 @@ def install_fake_adapter() -> None:
     adapter.generate_audio = generate_audio
     adapter.list_audio_overviews = list_audio_overviews
     adapter.list_library = list_library
+    adapter.keepalive_poke = lambda profile_name: None  # D-043: demo sessions need no refresh
     adapter.download_overview = download_overview
     adapter.check_session = lambda name: adapter.SessionStatus("ok", "Signed in (demo).", None)
     adapter.login_from_chrome = lambda *a, **k: adapter.SessionStatus("ok", "Signed in (demo).", None)

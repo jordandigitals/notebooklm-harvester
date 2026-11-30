@@ -118,6 +118,7 @@ def add_from_chrome(ledger: Ledger, folder: str) -> tuple[Account, SessionStatus
     acct = ledger.add_account(name, prof.name, prof.email, prof.folder)
     ledger.update_account(acct.id, last_status=status.state, last_checked=now())
     log.info("account added from Chrome %s as %s", prof.folder, name)
+    log.info("account %d signed in", acct.id)  # D-043, condition G: one line per successful sign-in
     return ledger.account(acct.id), status
 
 
@@ -140,6 +141,7 @@ def add_interactive(ledger: Ledger, label: str | None = None) -> tuple[Account, 
     acct = ledger.add_account(name, label or status.email or name, status.email, None)
     ledger.update_account(acct.id, last_status=status.state, last_checked=now())
     log.info("account added by sign-in as %s", name)
+    log.info("account %d signed in", acct.id)
     return ledger.account(acct.id), status
 
 
@@ -192,6 +194,8 @@ def sign_in_again(ledger: Ledger, acct: Account) -> SessionStatus:
         fields["chrome_profile"] = None  # now signed in on its own; no longer tied to Chrome
         log.info("account %s moved from Chrome %s to its own sign-in", acct.profile_name, acct.chrome_profile)
     ledger.update_account(acct.id, **fields)
+    if status.ok:
+        log.info("account %d signed in", acct.id)  # D-043, condition G
     return status
 
 
@@ -227,6 +231,10 @@ def with_session(ledger: Ledger, acct: Account, fn):
     except AdapterError as exc:
         if exc.state != "needs_sign_in":
             raise
+        if acct.last_status == "ok":  # D-043, condition G: the first time this session is seen expired
+            log.info(
+                "account %d session expired; last good read at %s", acct.id, acct.last_checked or "unknown"
+            )
         if uses_own_signin(acct):  # no automatic Chrome re-read (Windows, D-022)
             ledger.update_account(acct.id, last_status="needs_sign_in", last_checked=now())
             raise

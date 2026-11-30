@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from logging.handlers import RotatingFileHandler
 
 from nlh import paths
@@ -78,6 +79,19 @@ class RedactingFormatter(logging.Formatter):
         return redact(super().format(record))
 
 
+# Log lines carry UTC with an explicit Z (D-043, condition H). The ledger is UTC too, so a log time can
+# never again be mistaken for UTC while being local time (2026-11-30: one hour off).
+LOG_FORMAT = "%(asctime)s.%(msecs)03dZ %(levelname)s %(message)s"
+LOG_DATEFMT = "%Y-%m-%dT%H:%M:%S"
+
+
+def utc_formatter() -> RedactingFormatter:
+    """The log file's formatter: UTC times ending in Z, then level and message, redacted."""
+    f = RedactingFormatter(LOG_FORMAT, LOG_DATEFMT)
+    f.converter = time.gmtime
+    return f
+
+
 _configured = False
 
 
@@ -91,7 +105,7 @@ def get_logger() -> logging.Logger:
         handler = RotatingFileHandler(
             paths.log_dir() / "nlh.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8", delay=True
         )
-        handler.setFormatter(RedactingFormatter("%(asctime)s %(levelname)s %(message)s"))
+        handler.setFormatter(utc_formatter())
         handler.addFilter(RedactFilter())
         logger.addHandler(handler)
         logger.setLevel(logging.INFO)

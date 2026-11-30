@@ -68,6 +68,7 @@ DEFAULTS = {
     "default_output": "",
     "default_view": "",
     "notifications": False,
+    "keepalive": True,  # D-043: keep own-window sign-ins fresh while the app is open
     "sort": "newest",
     "group": "none",
     "history_page_size": 50,
@@ -184,6 +185,9 @@ def validate(update: dict) -> dict:
         elif key == "notifications":
             if not isinstance(value, bool):
                 raise SettingsError("Notifications must be on or off.")
+        elif key == "keepalive":
+            if not isinstance(value, bool):
+                raise SettingsError("Keeping sign-ins fresh must be on or off.")
         elif key == "sort":
             if value not in SORTS:
                 raise SettingsError("Unknown sort.")

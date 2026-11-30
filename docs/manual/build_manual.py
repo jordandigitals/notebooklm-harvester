@@ -773,6 +773,7 @@ def build():
             "<b>Appearance</b>: match system, light or dark.",
             "<b>Defaults</b>: a suggested folder for new accounts and the view to open with.",
             "<b>Open the app in</b>: App window (the default) or Browser.",
+            "<b>Sign-ins</b>: <b>Keep sign-ins fresh while the app is open</b> (on by default). While the app is open it asks Google every 20 minutes to refresh the sign-in of accounts you signed in to through the app's own window. Accounts added from Chrome are left alone. After a long sleep an account may still need Sign in again. Turn it off to stop the refresh.",
             "<b>Studio</b>, <b>Phone</b>, <b>Notifications</b> (a browser message when a long harvest ends; when the app opens in your browser. Native messages for the app window come with watch mode), <b>Diagnostics</b> (facts to include when asking for help; no account names, emails or sign-in data) and the trash for failed sign-ins.",
         ]
     )
@@ -1101,7 +1102,7 @@ def build():
             ["You see", "Try this"],
             [
                 "Account says Sign in again, or the list is empty",
-                "Press Sign in again (it opens the Google window, also for accounts added from Chrome), then Refresh notebooks.",
+                "Press Sign in again (it opens the Google window, also for accounts added from Chrome), then Refresh notebooks. With Keep sign-ins fresh on and the app open, this should be rare; it can still happen after the computer slept for hours.",
             ],
             [
                 "A new overview is not listed",

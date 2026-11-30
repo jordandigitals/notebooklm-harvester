@@ -41,6 +41,7 @@ from nlh import (
     procs,
     studio_routes,
 )
+from nlh import keepalive as keepalive_mod
 from nlh import settings as app_settings
 from nlh.ledger import Ledger
 from nlh.log import get_logger
@@ -227,6 +228,7 @@ _WAIT_NAMES = {
     "signin": "sign-in",
     "add": "sign-in",
     "check": "session check",
+    "keepalive": "sign-in refresh",
 }
 
 
@@ -284,6 +286,10 @@ class Worker:
                 if job.cancel.is_set():
                     job.state, job.message = "cancelled", "Cancelled before it started."
                     return False
+                if self.running.get(lane) is not None:  # a keepalive poke holds the lane for a moment (D-043)
+                    job.message = "Waiting a moment for a sign-in refresh to finish"
+                    self.cond.wait(0.5)
+                    continue
                 other = self._blocker(job, lane)
                 if other is None:
                     self.running[lane] = job
@@ -305,6 +311,28 @@ class Worker:
         with self.cond:
             self.running.pop(lane, None)
             self.cond.notify_all()
+
+    def run_hidden(self, kind: str, accounts, fn):
+        """Run fn in the session lane without making it a visible job (the keepalive, D-043).
+
+        Returns fn's result, or None without running it when the session lane is busy (a sign-in or
+        check runs) or the work lane runs a job for one of these accounts: the caller tries again later
+        rather than waiting. It is not a job: the page does not show it and Quit is not refused by it.
+        """
+        hidden = Job("hidden-" + uuid.uuid4().hex[:8], kind, None, kind)
+        hidden.accounts = frozenset(accounts)
+        with self.cond:
+            if self.running.get("session") is not None or self._blocker(hidden, "session") is not None:
+                return None
+            if any(
+                self.jobs[j].state == "queued" and lane_of(self.jobs[j].kind) == "session" for j in self.order
+            ):
+                return None  # a sign-in is about to start: let it go first
+            self.running["session"] = hidden
+        try:
+            return fn()
+        finally:
+            self._done("session")
 
     def _loop(self, lane: str):
         while True:
@@ -336,6 +364,14 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
     wait = os.environ.get("NLH_SIGNIN_WAIT_S")
     worker = Worker(float(wait) if wait else None)
     app.config["WORKER"] = worker
+    # Session keepalive (D-043): built here so diagnostics can show it; started only by serve(), so tests and
+    # other uses of create_app never poke anything on their own.
+    app.config["KEEPALIVE"] = keepalive_mod.Keepalive(
+        led,
+        worker,
+        poke=lambda acct: accounts.with_session(led, acct, lambda: adapter.keepalive_poke(acct.profile_name)),
+        enabled=lambda: bool(app_settings.load().get("keepalive", True)),
+    )
     chrome_tries = TryLimit()
     app.config["CHROME_TRIES"] = chrome_tries
     phones = phone.PhoneState()
@@ -1060,6 +1096,12 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
             f"Ledger schema: {led.conn.execute('PRAGMA user_version').fetchone()[0]}",
             f"Resume playback: {'on' if led.positions_ok else 'off (the copy before the upgrade failed)'}",
         ]
+        ka = app.config["KEEPALIVE"]
+        lines.append(f"Keep sign-ins fresh: {'on' if app_settings.load().get('keepalive', True) else 'off'}")
+        for s in ka.status():
+            lines.append(
+                f"  account {s['id']}: {s['state']}"
+            )  # ids only: diagnostics carry no account details
         ns = led.number_stats()
         if ns["available"]:
             lines.append(
@@ -1773,6 +1815,7 @@ def serve(open_browser: bool = True) -> int:
     # The server runs in its own thread: a native window needs the main thread (D-035).
     server_thread = threading.Thread(target=server.serve_forever, name="nlh-server", daemon=True)
     server_thread.start()
+    app.config["KEEPALIVE"].start()  # D-043: only while the app is open; the thread ends with it
     try:
         if open_browser:
             _show(app, cfg, url, port)

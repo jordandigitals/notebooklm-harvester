@@ -152,6 +152,17 @@ export async function renderSettings() {
     notes.append(el("p", "hint notify-window-note", "Notifications work when the app is open in your browser."));
   }
 
+  // sign-ins (D-043): keep own-window sign-ins fresh while the app is open
+  const signins = section("Sign-ins", "While the app is open, it asks Google every 20 minutes to refresh the sign-in of each account you signed in to through the app's own window. Accounts added from Chrome are left alone. If the computer sleeps for hours, an account may still need Sign in again.");
+  const klab = el("label", "check");
+  const kbox = el("input");
+  kbox.type = "checkbox";
+  kbox.id = "keepalive";
+  kbox.checked = st.keepalive !== false;
+  kbox.addEventListener("change", () => save({ keepalive: kbox.checked }, kbox.checked ? "Sign-ins are kept fresh." : "Sign-ins are no longer refreshed."));
+  klab.append(kbox, el("span", "lbl", "Keep sign-ins fresh while the app is open"));
+  signins.append(klab);
+
   // where the app opens (D-035, Windows and Mac)
   let wcard = null;
   if (prefs.windowCapable) {
@@ -307,7 +318,7 @@ export async function renderSettings() {
   det.append(npre);
   about.append(det);
 
-  wrap.append(theme, naming, defaults, studioCard, phoneCard, notes, ...(wcard ? [wcard] : []), diag, trash, about);
+  wrap.append(theme, naming, defaults, studioCard, phoneCard, notes, signins, ...(wcard ? [wcard] : []), diag, trash, about);
   view.replaceChildren(wrap);
 }
 

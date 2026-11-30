@@ -427,6 +427,23 @@ def list_audio_overviews(profile_name: str, notebook: Notebook) -> list[AudioOve
     return _run(go())
 
 
+def keepalive_poke(profile_name: str) -> None:
+    """Keep one account's session fresh (D-043): open and close the library client, nothing else.
+
+    Opening is the same step every read takes: the library asks Google to rotate the session cookie
+    (accounts.google.com/RotateCookies), then reads NotebookLM's home page for its request tokens. No
+    notebook, source or overview data is requested. On close the library saves the rotated cookies
+    through its own locked, atomic writer (temp file, fsync, rename, owner-only). An expired session
+    raises AdapterError("needs_sign_in"), exactly as a read would.
+    """
+
+    async def go():
+        async with _client(profile_name):
+            return None
+
+    _run(go())
+
+
 def download_overview(profile_name: str, overview: AudioOverview, dest: Path) -> Path:
     """Download one existing audio overview to dest. Never regenerates anything."""
 
