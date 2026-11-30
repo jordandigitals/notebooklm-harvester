@@ -40,7 +40,7 @@ PHONE = HERE / "real-phone"
 sys.path.insert(0, str(ROOT))
 from nlh import __version__ as APP_VERSION  # noqa: E402
 
-MANUAL_VERSION = "v4"
+MANUAL_VERSION = "v5"
 BUILT = date.today().strftime("%d %b %Y").lstrip("0")
 # Two editions from one source. "public" (the GitHub release) is built from this file alone. "full" is the
 # owner's copy: it also needs a private JSON file kept OUTSIDE this public repo (--private PATH, or the
@@ -1065,6 +1065,18 @@ def build():
             ],
             ["Continue where you stopped", "Done on the laptop; on the phone, part of your check"],
             ["Shared with me", "Done, view-only share checked live"],
+            [
+                "Sign in while a harvest runs (two job lanes)",
+                "Done, Mac and Windows; checked in demo mode",
+            ],
+            [
+                "Numbered file names and Notebook order",
+                "Done, Mac and Windows; checked live on a real notebook of 12 overviews",
+            ],
+            [
+                "Keep sign-ins fresh",
+                "Done, Mac and Windows; how long sign-ins now last is being measured",
+            ],
         ],
         [3.5, 3.0],
     )
@@ -1073,7 +1085,7 @@ def build():
         [
             "iPhone: Add to Home Screen, play, and audio with the screen locked.",
             "An editor share (a notebook shared with you with edit rights).",
-            "How long an own-window sign-in lasts untouched (measured before watch mode is built).",
+            "How long a sign-in lasts with Keep sign-ins fresh on (without it, about two and a half hours at most).",
             own(
                 "defender-untested-list",
                 "Windows Defender and SmartScreen on a PC that has never run the app.",
