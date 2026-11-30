@@ -109,3 +109,27 @@ def test_no_browser_clear_button_takes_room(browser, server, width):
             end = x
     assert content_end - (end + 1) <= 3, (content_end, end)  # was about 14 px with the browser's button shown
     ctx.close()
+
+
+HFITS = """() => { const q = document.querySelector("input[aria-label='Search saved files']");
+  const cs = getComputedStyle(q);
+  const c = document.createElement('canvas').getContext('2d');
+  c.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const room = q.getBoundingClientRect().width
+    - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth)
+    - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 16;
+  return {text: q.placeholder, width: c.measureText(q.placeholder).width, room}; }"""
+
+
+@pytest.mark.parametrize("width", [320, 375, 380, 768, 1440])
+def test_history_search_placeholder_whole_words(browser, server, width):
+    """History's search read "Search saved files: ti" at 375: phones now get the short wording."""
+    ctx = browser.new_context(viewport={"width": width, "height": 800}, bypass_csp=True)
+    page = ctx.new_page()
+    page.goto(server.url)
+    page.wait_for_selector("body[data-ready='1']")
+    page.click(".tab[data-view='history']")
+    page.wait_for_selector("input[aria-label='Search saved files']")
+    r = page.evaluate(HFITS)
+    assert r["width"] <= r["room"], r
+    ctx.close()

@@ -85,7 +85,7 @@ function build(view) {
   const bar = el("div", "toolbar");
   const search = el("input", "input grow");
   search.type = "search";
-  search.placeholder = "Search saved files: title, notebook, account, path";
+  search.placeholder = phone() ? "Search saved files" : "Search saved files: title, notebook, account, path"; // whole words at every width
   search.setAttribute("aria-label", "Search saved files");
   search.value = hist.q;
   let t;
