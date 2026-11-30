@@ -21,6 +21,10 @@ export function estimate(job) {
   return (job.elapsed_s / done) * (items.length - done);
 }
 
+// The Details list scrolls on its own, and the queue is redrawn every poll. Until the user scrolls the
+// list, it follows the item being worked on; once they scroll it, their place is kept for that job.
+const follow = { job: null, user: false };
+
 // Details open or closed is remembered in the app's settings (D-032); main.js passes it in.
 let detailsOpen = false;
 let saveDetails = () => {};
@@ -147,10 +151,33 @@ export function renderQueue(job, { onRetry, onCancel } = {}) {
       list.append(li);
     }
     if (items.length > 200) list.append(el("li", "hint", `${items.length - 200} more in this job.`));
+    // Any scroll the user starts on the list (wheel, touch, scrollbar, keys) stops the follow.
+    for (const ev of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+      list.addEventListener(ev, () => { follow.user = true; }, { passive: true });
+    }
     details.append(list);
     card.append(details);
   }
+  const oldList = box.querySelector(".job-items");
+  const oldTop = oldList ? oldList.scrollTop : 0;
+  if (follow.job !== show.id) { follow.job = show.id; follow.user = false; }
   box.replaceChildren(card);
+  keepListPlace(box, show, oldTop);
+}
+
+/** After a redraw: put the Details list back where it was; until the user scrolls it, keep the
+ * item being worked on in view. */
+function keepListPlace(box, show, oldTop) {
+  const list = box.querySelector(".job-items");
+  if (!list || list.closest("[hidden]")) return;
+  list.scrollTop = oldTop;
+  if (follow.user || !show.current) return;
+  const cur = list.querySelector(`li[data-id="${CSS.escape(String(show.current))}"]`);
+  if (!cur) return;
+  const rel = cur.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  if (rel < 0 || rel + cur.offsetHeight > list.clientHeight) {
+    list.scrollTop = Math.max(0, list.scrollTop + rel - (list.clientHeight - cur.offsetHeight) / 2);
+  }
 }
 
 /** Start a retry job for the failed items of a finished job. */

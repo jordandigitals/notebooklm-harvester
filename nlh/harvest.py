@@ -322,13 +322,15 @@ def harvest_many(
     redownload_ids: set[str] | None = None,
     downloader=None,
     on_item: Callable[..., None] | None = None,
+    on_done: Callable[[ItemResult], None] | None = None,
     cancel: threading.Event | None = None,
     template: str | None = None,
 ) -> list[ItemResult]:
     """Harvest several overviews one at a time, holding the global work lock.
 
     Each saved, failed or cancelled item is logged in the attempts table. After a cancel,
-    the remaining items are reported as cancelled without being started.
+    the remaining items are reported as cancelled without being started. on_done, when given,
+    gets each item's result as soon as that item is finished (not only when all are).
     """
     results = []
     with WORK_LOCK:
@@ -337,6 +339,8 @@ def harvest_many(
                 res = ItemResult(ov.artifact_id, ov.title, "cancelled", "Cancelled before it started.")
                 if on_item:
                     on_item(i, len(overviews), ov, res.message, 1.0)
+                if on_done:
+                    on_done(res)
                 results.append(res)
                 continue
 
@@ -360,6 +364,8 @@ def harvest_many(
                     account.id, ov.artifact_id, res.outcome, res.message, res.download_s, res.total_s
                 )
             step(res.message, 1.0)
+            if on_done:
+                on_done(res)
             results.append(res)
     return results
 

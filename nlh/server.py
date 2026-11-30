@@ -866,6 +866,10 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
                     if not msg.startswith(("Downloading ", "Converting to MP3 ")):
                         job.lines.append(f"[{base + i + 1}/{job.total}] {ov.title}: {msg}")
 
+                def on_done(r):
+                    # Count an item as done the moment it finishes, so "N of M done" moves during the job.
+                    job.items[r.artifact_id].update(outcome=r.outcome, step=r.message, pct=1.0)
+
                 def download(profile, ov, dest, acct=acct):
                     return accounts.with_session(
                         led, acct, lambda: adapter.download_overview(profile, ov, dest)
@@ -879,6 +883,7 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
                     redownload_ids=redo,
                     downloader=download,
                     on_item=on_item,
+                    on_done=on_done,
                     cancel=job.cancel,
                     template=template,
                 )

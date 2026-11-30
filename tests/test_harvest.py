@@ -242,3 +242,33 @@ def test_locked_part_file_does_not_fail_a_finished_save(ledger, tmp_path, sample
     f = out / "My Notebook" / "How AI Works.mp3"
     assert row.saved_path == str(f) and row.size_bytes == f.stat().st_size
     assert row.sha256 == media.sha256(f)
+
+
+@needs_ffmpeg
+def test_each_item_reported_done_before_the_next_starts(ledger, tmp_path, sample_m4a):
+    """The queue's "N of M done" moves during a job: on_done fires for each item as it finishes,
+    before the next download starts (it used to be known only when the whole batch ended)."""
+    acct, out = _setup(ledger, tmp_path)
+    events = []
+    src = FakeDownloader(sample_m4a)
+
+    def dl(profile, ov, dest):
+        events.append(("start", ov.artifact_id))
+        return src(profile, ov, dest)
+
+    def done(r):
+        events.append(("done", r.artifact_id, r.outcome))
+
+    harvest.harvest_many(ledger, acct, [_ov("a1"), _ov("a2", "Other")], out, downloader=dl, on_done=done)
+    assert events == [("start", "a1"), ("done", "a1", "saved"), ("start", "a2"), ("done", "a2", "saved")]
+
+
+def test_cancelled_items_are_reported_done_too(ledger, tmp_path):
+    import threading
+
+    acct, out = _setup(ledger, tmp_path)
+    stop = threading.Event()
+    stop.set()
+    got = []
+    harvest.harvest_many(ledger, acct, [_ov("a1"), _ov("a2")], out, on_done=got.append, cancel=stop)
+    assert [(r.artifact_id, r.outcome) for r in got] == [("a1", "cancelled"), ("a2", "cancelled")]
