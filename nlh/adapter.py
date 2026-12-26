@@ -140,6 +140,16 @@ class AdapterError(Exception):
         self.state = state
 
 
+class NoAudioLink(AdapterError):
+    """NotebookLM lists the overview as finished but gave no download link for it. Seen to pass
+    within minutes (2026-12-26), so a harvest tries again."""
+
+    def __init__(self):
+        super().__init__(
+            "NotebookLM has no download link for this audio right now. Try again in a few minutes."
+        )
+
+
 # ---------------------------------------------------------------- helpers
 
 
@@ -166,6 +176,8 @@ def _map_error(exc: Exception) -> AdapterError:
         return AdapterError("Could not reach NotebookLM. Check the internet connection.")
     if isinstance(exc, ex.ArtifactNotReadyError):
         return AdapterError("This audio overview is not finished yet.")
+    if isinstance(exc, ex.ArtifactParseError) and "could not extract download url" in text:
+        return NoAudioLink()
     if isinstance(exc, ex.NotFoundError):
         return AdapterError("NotebookLM could not find that notebook or overview.")
     if isinstance(exc, FileNotFoundError):

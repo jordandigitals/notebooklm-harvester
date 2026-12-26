@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from nlh import adapter, media, naming, paths
-from nlh.adapter import AdapterError, AudioOverview
+from nlh.adapter import AdapterError, AudioOverview, NoAudioLink
 from nlh.ledger import Account, Ledger
 from nlh.log import get_logger
 
@@ -25,6 +25,10 @@ log = get_logger()
 
 # One download at a time across every account (ARCH-RULES 7).
 WORK_LOCK = threading.Lock()
+
+# Waits before trying again when NotebookLM gives no download link for a finished overview: at most
+# three more tries, after the rest of the batch, never an endless loop (ARCH-RULES 6 and 7).
+NO_LINK_WAITS_S = (30, 60, 120)
 
 NEW = "new"
 SAVED = "saved"
@@ -44,6 +48,7 @@ class ItemResult:
     saved_path: str | None = None
     download_s: float | None = None
     total_s: float | None = None
+    no_link: bool = False  # failed only because NotebookLM gave no download link: worth another try
 
 
 class Cancelled(Exception):
@@ -288,7 +293,9 @@ def harvest_one(
         log.info("artifact %s cancelled before saving", ov.artifact_id)
         return ItemResult(ov.artifact_id, ov.title, "cancelled", "Cancelled. Nothing was saved.")
     except AdapterError as exc:
-        return ItemResult(ov.artifact_id, ov.title, "failed", exc.message)
+        return ItemResult(
+            ov.artifact_id, ov.title, "failed", exc.message, no_link=isinstance(exc, NoAudioLink)
+        )
     except media.MediaError as exc:
         log.warning(
             "artifact %s media error: %s%s",
@@ -335,43 +342,69 @@ def harvest_many(
     Each saved, failed or cancelled item is logged in the attempts table. After a cancel,
     the remaining items are reported as cancelled without being started. on_done, when given,
     gets each item's result as soon as that item is finished (not only when all are).
+
+    An overview NotebookLM gave no download link for is tried again after the others, following
+    NO_LINK_WAITS_S. It is reported and logged once, with its final result. The work lock is free
+    during the waits, and a cancel ends them at once.
     """
-    results = []
-    with WORK_LOCK:
-        for i, ov in enumerate(overviews):
-            if cancel is not None and cancel.is_set():
-                res = ItemResult(ov.artifact_id, ov.title, "cancelled", "Cancelled before it started.")
-                if on_item:
-                    on_item(i, len(overviews), ov, res.message, 1.0)
-                if on_done:
-                    on_done(res)
-                results.append(res)
-                continue
+    results: dict[int, ItemResult] = {}
 
-            def step(msg, pct=None, i=i, ov=ov):
-                if on_item:
-                    on_item(i, len(overviews), ov, msg, pct)
+    def step(i, msg, pct=None):
+        if on_item:
+            on_item(i, len(overviews), overviews[i], msg, pct)
 
-            res = harvest_one(
-                ledger,
-                account,
-                ov,
-                out_dir,
-                redownload=ov.artifact_id in (redownload_ids or set()),
-                downloader=downloader,
-                on_step=step,
-                cancel=cancel,
-                template=template,
+    def finish(i, res, started=True):
+        """Report one item's final result; an item that was started also gets an attempts row."""
+        if started and res.outcome in ("saved", "failed", "cancelled"):
+            ledger.record_attempt(
+                account.id, res.artifact_id, res.outcome, res.message, res.download_s, res.total_s
             )
-            if res.outcome in ("saved", "failed", "cancelled"):
-                ledger.record_attempt(
-                    account.id, ov.artifact_id, res.outcome, res.message, res.download_s, res.total_s
+        step(i, res.message, 1.0)
+        if on_done:
+            on_done(res)
+        results[i] = res
+
+    def cancelled():
+        return cancel is not None and cancel.is_set()
+
+    todo = list(range(len(overviews)))
+    for wait_s in (*NO_LINK_WAITS_S, None):
+        again = []
+        with WORK_LOCK:
+            for i in todo:
+                ov = overviews[i]
+                if cancelled():
+                    msg = "Cancelled before it started."
+                    finish(i, ItemResult(ov.artifact_id, ov.title, "cancelled", msg), started=False)
+                    continue
+                res = harvest_one(
+                    ledger,
+                    account,
+                    ov,
+                    out_dir,
+                    redownload=ov.artifact_id in (redownload_ids or set()),
+                    downloader=downloader,
+                    on_step=lambda msg, pct=None, i=i: step(i, msg, pct),
+                    cancel=cancel,
+                    template=template,
                 )
-            step(res.message, 1.0)
-            if on_done:
-                on_done(res)
-            results.append(res)
-    return results
+                if res.no_link and wait_s is not None:
+                    again.append(i)
+                    step(i, "No download link yet. Trying again shortly", 0.0)
+                else:
+                    finish(i, res)
+        if not again:
+            break
+        log.info("no download link for %d overview(s), next try in %ds", len(again), wait_s)
+        (cancel or threading.Event()).wait(wait_s)
+        if cancelled():
+            for i in again:
+                ov = overviews[i]
+                msg = "Cancelled. Nothing was saved."
+                finish(i, ItemResult(ov.artifact_id, ov.title, "cancelled", msg))
+            break
+        todo = again
+    return [results[i] for i in range(len(overviews))]
 
 
 _TAG = re.compile(r"notebooklm:(\S+)\s+artifact:(\S+)")

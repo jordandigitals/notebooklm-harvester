@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import threading
 
 from conftest import needs_ffmpeg
 
@@ -272,3 +273,110 @@ def test_cancelled_items_are_reported_done_too(ledger, tmp_path):
     got = []
     harvest.harvest_many(ledger, acct, [_ov("a1"), _ov("a2")], out, on_done=got.append, cancel=stop)
     assert [(r.artifact_id, r.outcome) for r in got] == [("a1", "cancelled"), ("a2", "cancelled")]
+
+
+def _no_link_error():
+    """The library's own error for a finished overview without a link, through the real mapping."""
+    from notebooklm.exceptions import ArtifactParseError
+
+    from nlh import adapter
+
+    return adapter._map_error(
+        ArtifactParseError(
+            "audio", artifact_id="a1", details="Could not extract download URL from artifact metadata"
+        )
+    )
+
+
+def _attempts(ledger):
+    """(artifact id, outcome) of every logged attempt, oldest first."""
+    with ledger.transaction() as c:
+        return [tuple(r) for r in c.execute("SELECT artifact_id, outcome FROM attempts ORDER BY id")]
+
+
+def test_only_the_missing_link_error_is_retryable():
+    from notebooklm.exceptions import ArtifactParseError
+
+    from nlh import adapter
+
+    err = _no_link_error()
+    assert isinstance(err, adapter.NoAudioLink) and err.state == "library_error"
+    assert "few minutes" in err.message
+    other = adapter._map_error(ArtifactParseError("audio", details="Failed to parse structure: x"))
+    assert not isinstance(other, adapter.NoAudioLink)
+
+
+@needs_ffmpeg
+def test_missing_link_is_tried_again_after_the_others(ledger, tmp_path, sample_m4a, monkeypatch):
+    acct, out = _setup(ledger, tmp_path)
+    monkeypatch.setattr(harvest, "NO_LINK_WAITS_S", (0.01, 0.01, 0.01))
+    good, order, done, steps = FakeDownloader(sample_m4a), [], [], []
+
+    def dl(profile, ov, dest):
+        order.append(ov.artifact_id)
+        if ov.artifact_id == "a1" and order.count("a1") < 3:
+            raise _no_link_error()
+        return good(profile, ov, dest)
+
+    res = harvest.harvest_many(
+        ledger,
+        acct,
+        [_ov("a1"), _ov("a2", "Other")],
+        out,
+        downloader=dl,
+        on_done=lambda r: done.append((r.artifact_id, r.outcome)),
+        on_item=lambda i, n, ov, msg, pct=None: steps.append((ov.artifact_id, msg)),
+    )
+    assert order == ["a1", "a2", "a1", "a1"]
+    assert [(r.artifact_id, r.outcome) for r in res] == [("a1", "saved"), ("a2", "saved")]
+    assert done == [("a2", "saved"), ("a1", "saved")]  # once each, only when final
+    assert _attempts(ledger) == done
+    assert any(a == "a1" and "Trying again" in m for a, m in steps)
+
+
+def test_missing_link_gives_up_after_the_last_wait(ledger, tmp_path, monkeypatch):
+    acct, out = _setup(ledger, tmp_path)
+    monkeypatch.setattr(harvest, "NO_LINK_WAITS_S", (0.01, 0.01, 0.01))
+    calls = []
+
+    def dl(profile, ov, dest):
+        calls.append(harvest.WORK_LOCK.locked())
+        raise _no_link_error()
+
+    (r,) = harvest.harvest_many(ledger, acct, [_ov("a1")], out, downloader=dl)
+    assert len(calls) == 4 and all(calls)
+    assert r.outcome == "failed" and "no download link" in r.message
+    assert _attempts(ledger) == [("a1", "failed")] and list(out.iterdir()) == []
+
+
+def test_other_failures_are_not_tried_again(ledger, tmp_path):
+    acct, out = _setup(ledger, tmp_path)
+    calls = []
+
+    def dl(profile, ov, dest):
+        calls.append(1)
+        raise AdapterError("Could not reach NotebookLM.")
+
+    (r,) = harvest.harvest_many(ledger, acct, [_ov("a1")], out, downloader=dl)
+    assert r.outcome == "failed" and len(calls) == 1
+
+
+def test_cancel_ends_the_wait_with_the_lock_free(ledger, tmp_path, monkeypatch):
+    acct, out = _setup(ledger, tmp_path)
+    monkeypatch.setattr(harvest, "NO_LINK_WAITS_S", (60,))
+    locked = []
+
+    class Stop(threading.Event):
+        """A cancel button pressed as soon as the wait starts."""
+
+        def wait(self, timeout=None):
+            locked.append((timeout, harvest.WORK_LOCK.locked()))
+            self.set()
+            return True
+
+    def dl(profile, ov, dest):
+        raise _no_link_error()
+
+    (r,) = harvest.harvest_many(ledger, acct, [_ov("a1")], out, downloader=dl, cancel=Stop())
+    assert r.outcome == "cancelled" and locked == [(60, False)]
+    assert _attempts(ledger) == [("a1", "cancelled")]
