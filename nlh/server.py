@@ -371,6 +371,8 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
         worker,
         poke=lambda acct: accounts.with_session(led, acct, lambda: adapter.keepalive_poke(acct.profile_name)),
         enabled=lambda: bool(app_settings.load().get("keepalive", True)),
+        # NLH_KEEPALIVE_TICK_S: tests only, so a screen test does not wait half a minute for the first poke.
+        tick_s=float(os.environ.get("NLH_KEEPALIVE_TICK_S") or keepalive_mod.TICK_S),
     )
     chrome_tries = TryLimit()
     app.config["CHROME_TRIES"] = chrome_tries
@@ -1144,6 +1146,11 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
         return jsonify(out)
 
     # ------------------------------------------------------------ settings and views
+
+    @app.get("/api/signins")
+    def signins():
+        """Accounts whose sign-in the background refresh is not renewing (D-045); ids only."""
+        return jsonify(not_fresh=app.config["KEEPALIVE"].not_fresh())
 
     @app.get("/api/settings")
     def get_settings():

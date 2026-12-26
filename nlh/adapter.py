@@ -18,6 +18,7 @@ Two call paths:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -439,8 +440,31 @@ def list_audio_overviews(profile_name: str, notebook: Notebook) -> list[AudioOve
     return _run(go())
 
 
-def keepalive_poke(profile_name: str) -> None:
-    """Keep one account's session fresh (D-043): open and close the library client, nothing else.
+FRESHNESS_COOKIES = ("__Secure-1PSIDTS", "__Secure-3PSIDTS")  # the ones a refresh is meant to renew
+
+
+def _freshness_digest(profile_name: str) -> bytes | None:
+    """A hash of the saved session's freshness cookies, to compare before and after a poke (D-045).
+
+    Memory only: neither the values nor this hash may be logged, shown or put in an error. None when the
+    session file cannot be read or holds no such cookie."""
+    try:
+        data = json.loads(paths.storage_path(profile_name).read_text(encoding="utf-8"))
+        parts = sorted(
+            json.dumps([c.get("name"), c.get("domain"), c.get("path"), c.get("value")])
+            for c in data.get("cookies", [])
+            if c.get("name") in FRESHNESS_COOKIES
+        )
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+    return hashlib.sha256("\n".join(parts).encode()).digest() if parts else None
+
+
+def keepalive_poke(profile_name: str) -> bool:
+    """Try to keep one account's session fresh (D-043): open and close the library client, nothing else.
+
+    Returns True only when the saved freshness cookies changed (D-045). False means the session opened but
+    nothing was renewed; that is not a failure, and the cause is not known.
 
     Opening is the same step every read takes: the library asks Google to rotate the session cookie
     (accounts.google.com/RotateCookies), then reads NotebookLM's home page for its request tokens. No
@@ -453,7 +477,10 @@ def keepalive_poke(profile_name: str) -> None:
         async with _client(profile_name):
             return None
 
+    before = _freshness_digest(profile_name)
     _run(go())
+    after = _freshness_digest(profile_name)
+    return after is not None and after != before
 
 
 def download_overview(profile_name: str, overview: AudioOverview, dest: Path) -> Path:

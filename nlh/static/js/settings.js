@@ -4,7 +4,7 @@ import { api } from "./api.js";
 import { $, el, button, size, plural } from "./dom.js";
 import { toast, confirmDialog } from "./ui.js";
 import { UNITS, toDisplay, checkPause, describe } from "./duration.js";
-import { openFolderPicker, acctState } from "./accounts.js";
+import { openFolderPicker, acctState, loadNotFresh } from "./accounts.js";
 
 export const prefs = { settings: null, views: [], onTheme: () => {}, appWindow: false, windows: false, windowCapable: false };
 
@@ -159,9 +159,12 @@ export async function renderSettings() {
   kbox.type = "checkbox";
   kbox.id = "keepalive";
   kbox.checked = st.keepalive !== false;
-  kbox.addEventListener("change", () => save({ keepalive: kbox.checked }, kbox.checked ? "Sign-ins are kept fresh." : "Sign-ins are no longer refreshed."));
+  kbox.addEventListener("change", () => save({ keepalive: kbox.checked }, kbox.checked ? "The app will ask Google to refresh your sign-ins." : "The app no longer asks Google to refresh your sign-ins."));
   klab.append(kbox, el("span", "lbl", "Keep sign-ins fresh while the app is open"));
   signins.append(klab);
+  loadNotFresh().then((ids) => {
+    if (ids.size) signins.append(el("p", "notice notice-warn", "These sign-ins are not being renewed in the background; they still last about 2 hours."));
+  });
 
   // where the app opens (D-035, Windows and Mac)
   let wcard = null;

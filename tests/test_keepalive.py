@@ -3,9 +3,12 @@ three failures, Quit never refused by a poke, the log lines, UTC log times. The 
 is sent.
 """
 
+import json
 import logging
 import threading
 import time
+
+import pytest
 
 from nlh import keepalive as ka
 from nlh import server
@@ -178,7 +181,7 @@ def test_backoff_20_then_40_then_stop_after_three(ledger, caplog):
     # After a new sign-in poking starts over.
     ledger.update_account(own.id, last_status="ok", last_checked="2026-12-01T00:00:00+00:00")
     k.poke = lambda a: calls.append(a.id)
-    assert k.tick() == "ok" and len(calls) == 4
+    assert k.tick() == "not refreshed" and len(calls) == 4
 
 
 def test_a_success_resets_the_failure_count(ledger):
@@ -193,7 +196,7 @@ def test_a_success_resets_the_failure_count(ledger):
     k, _w, clock = make(ledger, poke)
     assert k.tick() == "failed"
     clock.t += 21 * 60
-    assert k.tick() == "ok"
+    assert k.tick() == "not refreshed"
     clock.t += 21 * 60
     assert k.tick() == "failed"
     assert next(iter(k.states.values())).failures == 1
@@ -250,11 +253,11 @@ def test_create_app_never_starts_the_schedule(ledger):
 
 def test_poke_log_lines_have_ids_only(ledger, caplog):
     own, _c, _o = accounts(ledger)
-    k, _w, _clock = make(ledger, lambda a: None)
+    k, _w, _clock = make(ledger, lambda a: True)
     with caplog.at_level(logging.INFO, logger="nlh"):
         k.tick()
     msgs = [r.getMessage() for r in caplog.records]
-    assert f"keepalive account {own.id}: ok" in msgs
+    assert msgs == [f"keepalive account {own.id}: refreshed"]
 
 
 def test_expired_and_signed_in_lines(ledger, caplog, monkeypatch):
@@ -319,6 +322,7 @@ def test_poke_only_opens_and_closes_the_library_client(monkeypatch, tmp_path):
     monkeypatch.setattr(adapter, "_client", lambda name: FakeCtx())
     session = tmp_path / "storage_state.json"
     session.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(adapter.paths, "storage_path", lambda name: session)
     before = session.stat().st_mtime_ns
     adapter.keepalive_poke("p1")
     assert seen == ["open", "close"]
@@ -333,7 +337,7 @@ def test_a_poke_runs_while_another_accounts_job_runs(ledger):
     started, release = threading.Event(), threading.Event()
     w.submit("harvest", "Harvest of another account", held(started, release), own.id + 100)
     assert started.wait(2)
-    assert k.tick() == "ok" and poked == [own.id]
+    assert k.tick() == "not refreshed" and poked == [own.id]
     release.set()
 
 
@@ -353,3 +357,90 @@ def test_an_expired_poke_is_logged_once_and_not_counted_as_a_failure(ledger, cap
     assert len(lines) == 1 and lines[0].startswith(f"account {own.id} session expired")
     assert ledger.account(own.id).last_status == "needs_sign_in"
     assert k.states[own.id].failures == 0 and k.states[own.id].stopped
+
+
+# ---------------------------------------------------------------- honest results (D-045)
+
+
+def test_opened_but_not_refreshed_is_said_and_is_not_a_failure(ledger, caplog):
+    own, _c, _o = accounts(ledger)
+    result = [False]
+    k, _w, clock = make(ledger, lambda a: result[0])
+    with caplog.at_level(logging.INFO, logger="nlh"):
+        for n in range(1, 5):  # more than STOP_AFTER: it never stops or backs off
+            assert k.tick() == "not refreshed"
+            assert k.not_fresh() == [own.id]
+            state = next(s["state"] for s in k.status() if s["id"] == own.id)
+            assert f"opened, not refreshed ({n} in a row), next in about 20 min" in state
+            clock.t += ka.INTERVAL_S + 1
+        assert ledger.account(own.id).last_status == "ok" and k.states[own.id].failures == 0
+        result[0] = True
+        assert k.tick() == "refreshed"
+    assert k.not_fresh() == []
+    assert " refreshed, next in about 20 min" in next(s["state"] for s in k.status() if s["id"] == own.id)
+    msgs = [r.getMessage() for r in caplog.records]
+    assert msgs == [
+        f"keepalive account {own.id}: opened, not refreshed ({n} in a row)" for n in range(1, 5)
+    ] + [f"keepalive account {own.id}: refreshed"]
+
+
+def test_no_verdict_is_carried_over_to_a_new_sign_in(ledger):
+    own, _c, _o = accounts(ledger)
+    k, _w, _clock = make(ledger, lambda a: False)
+    k.tick()
+    ledger.update_account(own.id, last_status="needs_sign_in")  # a read found it expired
+    assert k.not_fresh() == []
+    k.tick()
+    ledger.update_account(own.id, last_status="ok")
+    assert k.not_fresh() == []  # not known yet for the new session
+
+
+def test_switched_off_reports_nothing(ledger):
+    accounts(ledger)
+    k, _w, _clock = make(ledger, lambda a: False)
+    k.tick()
+    k.enabled = lambda: False
+    assert k.not_fresh() == []
+
+
+def _fake_session(value, extra="x"):
+    """A made-up session file: no real cookie is ever used in a test."""
+    names = ("__Secure-1PSIDTS", "__Secure-3PSIDTS")
+    cookies = [{"name": n, "domain": ".example.test", "path": "/", "value": value} for n in names]
+    return json.dumps({"cookies": [*cookies, {"name": "OTHER", "domain": "d", "path": "/", "value": extra}]})
+
+
+@pytest.mark.parametrize(
+    "before,after,expected",
+    [
+        (_fake_session("fake-a"), _fake_session("fake-b"), True),
+        (_fake_session("fake-a"), _fake_session("fake-a"), False),
+        (_fake_session("fake-a"), _fake_session("fake-a", "changed"), False),  # another cookie does not count
+        (_fake_session("fake-a"), '{"cookies": []}', False),
+        ("{}", _fake_session("fake-a"), True),
+        ("not json", "not json", False),
+        ("[]", "[]", False),
+    ],
+    ids=["renewed", "same", "other-cookie", "gone", "appeared", "unreadable", "odd-shape"],
+)
+def test_a_poke_reports_whether_the_saved_cookies_changed(
+    monkeypatch, tmp_path, caplog, before, after, expected
+):
+    from nlh import adapter
+
+    session = tmp_path / "storage_state.json"
+    session.write_text(before, encoding="utf-8")
+
+    class FakeCtx:
+        async def __aenter__(self):
+            return object()
+
+        async def __aexit__(self, *exc):
+            session.write_text(after, encoding="utf-8")  # as the library's own save would
+            return False
+
+    monkeypatch.setattr(adapter, "_client", lambda name: FakeCtx())
+    monkeypatch.setattr(adapter.paths, "storage_path", lambda name: session)
+    with caplog.at_level(logging.DEBUG):
+        assert adapter.keepalive_poke("p1") is expected
+    assert "fake-" not in caplog.text  # values never reach a log

@@ -1,4 +1,4 @@
-"""Session keepalive (D-043): while the app is open, keep each eligible account's sign-in fresh.
+"""Session keepalive (D-043): while the app is open, try to keep each eligible account's sign-in fresh.
 
 Without it a desktop session lasted about 2.5 hours at most (measured 2026-11-30): Google's rotating
 freshness cookie needs a rotation request, and a session nobody uses gets none. Here, every 20 minutes
@@ -16,6 +16,8 @@ Rules (Chat conditions A to G):
   the account shows "Sign in again". An expired session stops at once (the read path marks it). Never a
   burst, never a loop, never a signed-out account.
 - One log line per poke result, UTC times, labels only (the account id), no values.
+- Honest results (D-045): "refreshed" only when the saved freshness cookies changed, otherwise "opened, not
+  refreshed (k in a row)". The second is not a failure: same schedule, no backoff, no stop.
 """
 
 from __future__ import annotations
@@ -48,7 +50,8 @@ class PokeState:
     stopped: bool = False  # stopped after STOP_AFTER failures, until the account signs in again
     stopped_at_checked: str | None = None  # the account's last_checked when it stopped
     last_at: str | None = None  # UTC time of the last poke result
-    last_result: str = "not yet"  # ok | failed | expired | not yet
+    last_result: str = "not yet"  # refreshed | opened, not refreshed | failed | expired | not yet
+    not_refreshed: int = 0  # pokes in a row that opened the session without renewing it (D-045)
 
 
 class Keepalive:
@@ -93,6 +96,8 @@ class Keepalive:
         out = []
         for acct in self.led.accounts():
             if not self.eligible(acct):
+                if acct.id in self.states:  # signed out: the next sign-in starts with no verdict
+                    self.states[acct.id].not_refreshed = 0
                 continue
             st = self._state(acct)
             if not st.stopped and st.next_due <= now:
@@ -121,7 +126,7 @@ class Keepalive:
 
         st = self._state(acct)
         try:
-            self.poke(acct)
+            refreshed = self.poke(acct)
         except AdapterError as exc:
             st.last_at = _utc_now()
             if exc.state == "needs_sign_in":
@@ -135,10 +140,15 @@ class Keepalive:
         except Exception:  # anything else counts as a failed poke, never a crash of the schedule
             st.last_at = _utc_now()
             return self._failed(acct, st)
-        st.last_at, st.last_result, st.failures = _utc_now(), "ok", 0
+        st.last_at, st.failures = _utc_now(), 0
         st.next_due = self.clock() + self.interval_s
-        log.info("keepalive account %d: ok", acct.id)
-        return "ok"
+        if refreshed:
+            st.last_result, st.not_refreshed = "refreshed", 0
+            log.info("keepalive account %d: refreshed", acct.id)
+            return "refreshed"
+        st.last_result, st.not_refreshed = "opened, not refreshed", st.not_refreshed + 1
+        log.info("keepalive account %d: opened, not refreshed (%d in a row)", acct.id, st.not_refreshed)
+        return "not refreshed"
 
     def _failed(self, acct, st: PokeState) -> str:
         st.failures += 1
@@ -180,6 +190,16 @@ class Keepalive:
             except Exception:  # the schedule never takes the app down
                 log.exception("keepalive tick failed")
 
+    def not_fresh(self) -> list[int]:
+        """Ids of signed-in accounts whose latest pokes opened the session but renewed nothing (D-045)."""
+        if not self.enabled():
+            return []
+        return [
+            a.id
+            for a in self.led.accounts()
+            if self.eligible(a) and (st := self.states.get(a.id)) and st.not_refreshed
+        ]
+
     def status(self) -> list[dict]:
         """One line of facts per account for diagnostics (labels only)."""
         now = self.clock()
@@ -200,6 +220,8 @@ class Keepalive:
             line = f"last {st.last_at or 'none'} {st.last_result}"
             if st.failures:
                 line += f" ({st.failures} in a row)"
+            elif st.last_result == "opened, not refreshed":
+                line += f" ({st.not_refreshed} in a row)"
             if st.stopped:
                 line += ", stopped until Sign in again"
             elif st.next_due:
