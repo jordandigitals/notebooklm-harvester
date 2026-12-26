@@ -166,7 +166,10 @@ def test_turning_off_closes_the_phone_address(browser, server):
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_axe_phone_listen_mode_and_settings(browser, server, scheme):
     lap, ph, _link = pair(browser, server, f"Axe {scheme}")
+    ph.emulate_media(reduced_motion="reduce")
     ph.emulate_media(color_scheme=scheme)
+    # The buttons fade to the new colours: measure contrast after that, not halfway through it.
+    ph.evaluate("() => Promise.allSettled(document.getAnimations().map((a) => a.finished))")
     ph.wait_for_selector("#vspacer .vrow")
     for page in (ph, lap):
         page.add_script_tag(content=AXE.read_text(encoding="utf-8"))
