@@ -2,7 +2,6 @@
 progress, auto-harvest with Play, the limit stop, Cancel, and the page after a restart."""
 
 import os
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -171,8 +170,8 @@ def test_cancel_stops_after_the_current_step(browser):
         page.context.close()
 
 
-def test_page_after_restart_shows_resume_and_sends_nothing(browser):
-    home = tempfile.mkdtemp(prefix="nlh-ui-restart-")
+def test_page_after_restart_shows_resume_and_sends_nothing(browser, tmp_path):
+    home = str(tmp_path)
     with DemoServer(rows=200, home=home) as srv:
         page = open_studio(browser, srv)
         keep_plan(page, focus_override=["one", "two"])

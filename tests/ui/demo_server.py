@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -20,16 +21,26 @@ def free_port() -> int:
 
 
 class DemoServer:
-    """Context manager: a demo-mode server and its first-open URL (with the page key)."""
+    """Context manager: a demo-mode server and its first-open URL (with the page key).
+
+    A home it made itself is removed when it ends, pass or fail; one given by the caller stays."""
 
     def __init__(self, rows: int = 2000, home: str | None = None, env: dict | None = None):
         self.rows = rows
         self.extra_env = env or {}
+        self._own_home = home is None
         self.home = home or tempfile.mkdtemp(prefix="nlh-ui-")
         self.port = free_port()
         self.proc = None
 
     def __enter__(self):
+        try:
+            return self._start()
+        except BaseException:
+            self.__exit__()  # Python does not call it when the start itself fails
+            raise
+
+    def _start(self):
         env = {
             **os.environ,
             "NLH_DEMO": "1",
@@ -86,3 +97,15 @@ class DemoServer:
                 self.proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+                self.proc.wait(timeout=10)
+        if self._own_home:
+            self._remove_home()
+
+    def _remove_home(self):
+        """Windows can hold a file for a moment after the server has ended: try for a few seconds."""
+        for _ in range(20):
+            shutil.rmtree(self.home, ignore_errors=True)
+            if not os.path.exists(self.home):
+                return
+            time.sleep(0.25)
+        print(f"left behind: {self.home}", file=sys.stderr)
