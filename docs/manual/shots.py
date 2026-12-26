@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -197,6 +198,7 @@ def run():
     old = {k: os.environ.get(k) for k in [*FAST, "HOME"]}
     os.environ.update(FAST)
     os.environ["HOME"] = fake_home  # the folder picker's "home" is synthetic too
+    demo_home = None
     try:
         # A short demo home so folder paths in the pictures stay readable (made up, no user name).
         demo_home = tempfile.mkdtemp(prefix="Harvester-", dir="/tmp" if os.path.isdir("/tmp") else None)
@@ -214,6 +216,10 @@ def run():
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+        # Both made-up folders are this run's own: remove them, pass or fail (test leftovers rule).
+        for folder in (fake_home, demo_home):
+            if folder:
+                shutil.rmtree(folder, ignore_errors=True)
 
 
 def capture(s: Shots):
