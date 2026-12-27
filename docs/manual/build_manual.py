@@ -40,7 +40,7 @@ PHONE = HERE / "real-phone"
 sys.path.insert(0, str(ROOT))
 from nlh import __version__ as APP_VERSION  # noqa: E402
 
-MANUAL_VERSION = "v6"
+MANUAL_VERSION = "v7"
 BUILT = date.today().strftime("%d %b %Y").lstrip("0")
 # Two editions from one source. "public" (the GitHub release) is built from this file alone. "full" is the
 # owner's copy: it also needs a private JSON file kept OUTSIDE this public repo (--private PATH, or the
@@ -472,12 +472,9 @@ def build():
         ]
     )
     S += wrong(
-        "Windows Defender may report the Chrome sign-in reader as a threat the first time (it reads Chrome's saved Google sign-in on this computer). "
-        "To allow it: Windows Security, Virus and threat protection, Protection history, select the entry, Actions, <b>Allow on device</b>. "
-        + own(
-            "defender-untested",
-            "On a PC that has never run the app this is <b>untested</b>.",
-        )
+        "Windows: the app has no <b>Use a Chrome profile instead</b> route, because Microsoft Defender flags the part that reads Chrome's saved sign-ins as a threat. "
+        "Since 0.4.20 that part is left out of the Windows app, so Defender has nothing to flag; add accounts with <b>Continue with Google</b>. "
+        "A Windows package older than 0.4.20 still contains it and may be flagged: use 0.4.20 or later, and never allow the flagged file."
     )
     S += [P("Your data on disk", h2)]
     S += [
@@ -497,7 +494,7 @@ def build():
     ]
     S += pic(
         "02-add-account",
-        "Adding an account: (1) Add account, (2) Continue with Google, (3) Use a Chrome profile instead.",
+        "Adding an account: (1) Add account, (2) Continue with Google, (3) Use a Chrome profile instead (Mac only).",
         width=0.62,
         max_h=4.0,
     )
@@ -505,7 +502,7 @@ def build():
         [
             "Press <b>Add account</b>.",
             "Press <b>Continue with Google</b> (recommended). A Google window opens in your Chrome, or in Microsoft Edge if Chrome is missing. It is a separate blank window that looks like a guest profile; that is expected. Sign in there once and the app remembers the account. The app never sees your password, and your own Chrome profiles are not touched. You can type a name for the account first; it is optional.",
-            "Shortcut for an account already signed in to Chrome on this computer: press <b>Use a Chrome profile instead</b>.",
+            "Mac only: shortcut for an account already signed in to Chrome on this computer: press <b>Use a Chrome profile instead</b>. Windows does not have this route (see Installing and starting).",
         ]
     )
     S += pic(
@@ -529,9 +526,9 @@ def build():
                 "Recommended on Mac and Windows. No sign-in inside Chrome is needed beforehand. A Mac with only Safari needs Chrome or Edge (both free) to add an account; playing saved files does not.",
             ],
             [
-                "Use a Chrome profile instead",
+                "Use a Chrome profile instead (Mac only)",
                 "A Chrome profile signed in to the account",
-                "Quick. A sign-in copied from Chrome can go stale within hours while Chrome stays open; the account then says Sign in again, which moves it to the Google window (Continue with Google).",
+                "Quick. A sign-in copied from Chrome can go stale within hours while Chrome stays open; the account then says Sign in again, which moves it to the Google window (Continue with Google). Not on Windows: an account added there from Chrome in an older version says <b>This account was added from Chrome. Press Sign in again to sign in through the app's own window.</b>",
             ],
         ],
         [1.7, 1.5, 3.3],
@@ -612,6 +609,12 @@ def build():
         ],
         [1.7, 4.8],
     )
+    S += [
+        P(
+            "The Library opens where you left it: on the account you chose last, or on all accounts. "
+            "If that account has been removed, it opens on all accounts. Studio still starts with no account chosen, and the phone starts on all accounts."
+        )
+    ]
     S += pic(
         "06-search",
         '(1) The search box, here "garden status:new". (2) Matches are highlighted.',
@@ -773,7 +776,7 @@ def build():
             "<b>Appearance</b>: match system, light or dark.",
             "<b>Defaults</b>: a suggested folder for new accounts and the view to open with.",
             "<b>Open the app in</b>: App window (the default) or Browser.",
-            "<b>Sign-ins</b>: <b>Keep sign-ins fresh while the app is open</b> (on by default). While the app is open it asks Google every 20 minutes to refresh the sign-in of accounts you signed in to through the app's own window. Accounts added from Chrome are left alone. For now this does not make sign-ins last longer: when a refresh did not renew them, the card says so and Settings shows <b>These sign-ins are not being renewed in the background; they still last about 2 hours.</b> Turn it off to stop the refresh.",
+            "<b>Sign-ins</b>: <b>Ask Google to refresh sign-ins while the app is open</b> (on by default). While the app is open it asks Google every 20 minutes to refresh the sign-in of accounts you signed in to through the app's own window. Accounts added from Chrome are left alone. For now this does not make sign-ins last longer: when a refresh did not renew them, the card says so and Settings shows <b>These sign-ins are not being renewed in the background; they still last about 2 hours.</b> Turn it off to stop the refresh.",
             "<b>Studio</b>, <b>Phone</b>, <b>Notifications</b> (a browser message when a long harvest ends; when the app opens in your browser. Native messages for the app window come with watch mode), <b>Diagnostics</b> (facts to include when asking for help; no account names, emails or sign-in data) and the trash for failed sign-ins.",
         ]
     )
@@ -1074,7 +1077,7 @@ def build():
                 "Done, Mac and Windows; checked live on a real notebook of 12 overviews",
             ],
             [
-                "Keep sign-ins fresh",
+                "Background sign-in refresh",
                 "Tried; did not extend own-window sign-ins (cause under test)",
             ],
         ],
@@ -1114,7 +1117,7 @@ def build():
             ["You see", "Try this"],
             [
                 "Account says Sign in again, or the list is empty",
-                "Press Sign in again (it opens the Google window, also for accounts added from Chrome), then Refresh notebooks. Sign-ins end after about 2 hours, also with Keep sign-ins fresh on, so expect this when you come back to the app; the card says Not kept fresh when a sign-in was not renewed.",
+                "Press Sign in again (it opens the Google window, also for accounts added from Chrome), then Refresh notebooks. Sign-ins end after about 2 hours, also with the background refresh on, so expect this when you come back to the app; the card says Not kept fresh when a sign-in was not renewed.",
             ],
             [
                 'The harvest line says "No download link yet. Trying again shortly"',
