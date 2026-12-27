@@ -105,7 +105,40 @@ def test_package_check_finds_the_reader_and_allows_the_librarys_own_file(tmp_pat
     (tmp_path / "app").mkdir()
     assert main([str(tmp_path / "app")]) == 1  # an empty folder is not a pass
     (tmp_path / "app" / "x.dll").write_bytes(b"")
-    assert main([str(tmp_path / "app")]) == 0
+    assert main([str(tmp_path / "app")]) == 1  # the allowed file is not there: look before trusting
+
+
+@pytest.mark.parametrize("zipped", [False, True])
+@pytest.mark.parametrize(
+    ("text", "result"),
+    [
+        ('"""Friendly rookie-cookies error messages."""\nfrom __future__ import annotations\n', 0),
+        ("def f():\n    import rookie_cookies\n", 1),
+        ("from rookiepy import chrome\n", 1),
+        ("import importlib\nimportlib.import_module('rookie_cookies')\n", 1),
+    ],
+)
+def test_package_check_reads_the_allowed_file(tmp_path, text, result, zipped):
+    """The allowed file may name the reader in words, never import it (Chat, 2026-12-27)."""
+    import shutil
+
+    from check_windows_package import ALLOWED, main
+
+    f = tmp_path / "app" / "_internal" / f"{ALLOWED}.py"
+    f.parent.mkdir(parents=True)
+    f.write_text(text, encoding="utf-8")
+    target = tmp_path / "app"
+    if zipped:
+        target = Path(shutil.make_archive(str(tmp_path / "app"), "zip", target))
+    assert main([str(target)]) == result
+
+
+def test_the_librarys_own_file_does_not_import_the_reader():
+    """The real file of the installed notebooklm-py, so a library update that changes it fails here."""
+    import notebooklm
+    from check_windows_package import allowed_file_imports_reader
+
+    assert not allowed_file_imports_reader(Path(notebooklm.__file__).parent.parent)
 
 
 def test_no_windows_text_tells_people_to_override_defender():

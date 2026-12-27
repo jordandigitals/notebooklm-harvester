@@ -3,11 +3,13 @@
 Usage: python packaging/check_windows_package.py <app folder or zip> [PyInstaller work folder]
 With a work folder it also reads PyInstaller's own lists of packaged modules and files.
 notebooklm-py has a small file of its own with "rookie" in the name (its error texts, imported
-when any sign-in starts); that one belongs to notebooklm-py and is the only one allowed.
+when any sign-in starts); that one belongs to notebooklm-py and is the only one allowed, and only
+while it does not import the reader itself.
 """
 
 from __future__ import annotations
 
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -36,6 +38,19 @@ def package_files(target: Path) -> list[str]:
         return z.namelist()
 
 
+def allowed_file_imports_reader(target: Path) -> bool:
+    """True if the one allowed file imports the reader (its text says so), or is not there to be read."""
+    wanted = "/" + ALLOWED + ".py"
+    if target.is_dir():
+        texts = [f.read_text(encoding="utf-8") for f in target.rglob("*.py") if f.as_posix().endswith(wanted)]
+    else:
+        with zipfile.ZipFile(target) as z:
+            names = [n for n in z.namelist() if n.replace("\\", "/").endswith(wanted)]
+            texts = [z.read(n).decode("utf-8") for n in names]
+    reader = re.compile(r"\b(?:import|from)\s+(?:rookie_cookies|rookiepy)\b|import_module\([^)]*rookie")
+    return not texts or any(reader.search(t) for t in texts)
+
+
 def packaged_imports(work: Path) -> list[str]:
     """Names in PyInstaller's lists: the module archive (PYZ), the exe (PKG) and the folder (COLLECT)."""
     import ast
@@ -58,6 +73,9 @@ def main(argv: list[str]) -> int:
         names += packaged_imports(Path(argv[1]))
     if not names:
         print("nothing to check")
+        return 1
+    if allowed_file_imports_reader(Path(argv[0])):
+        print(f"{ALLOWED}.py is missing or imports the Chrome reader: look at it before allowing it")
         return 1
     bad = offending(names)
     for name in sorted(set(bad)):
