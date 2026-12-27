@@ -27,7 +27,8 @@ from tests.ui.demo_server import DemoServer  # noqa: E402
 
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "shots"
 MARK = "#e8590c"  # annotation colour: stands out from the app's blue
-FAST = {"NLH_DEMO_ASK_S": "0.4", "NLH_DEMO_GEN_S": "3", "NLH_DEMO_POLL_S": "0.4", "NLH_DEMO_PAUSE_S": "1"}
+# DOWNLOAD_S keeps a harvest running long enough for picture 10 to show Stop (the job ended in about 2 s).
+FAST = {"NLH_DEMO_ASK_S": "0.4", "NLH_DEMO_GEN_S": "3", "NLH_DEMO_POLL_S": "0.4", "NLH_DEMO_PAUSE_S": "1", "NLH_DEMO_DOWNLOAD_S": "2"}
 
 MARK_JS = """
 (items) => {
@@ -62,6 +63,9 @@ MARK_JS = """
   }
 }
 """.replace("MARK", MARK)
+
+
+CUT: list[str] = []
 
 
 def _boxes(pg, selector):
@@ -122,6 +126,7 @@ class Shots:
     def __init__(self, srv, browser):
         self.srv, self.b = srv, browser
         self.made: list[str] = []
+        self.cut = CUT  # pictures whose crop ran past the window (module list, read by __main__)
 
     def api(self, path, body=None):
         data = json.dumps(body).encode() if body is not None else None
@@ -150,9 +155,33 @@ class Shots:
         pg.wait_for_timeout(400)
         return pg
 
-    def save(self, pg, name, marks=(), crop=None, pad=14, full=False):
+    def _into_view(self, pg, crop, pad):
+        """Scroll the crop area into the window when it runs past the bottom edge, before the
+        marks are drawn (marks and boxes use window positions). Areas already in view stay put,
+        so pictures that were right before keep the same framing."""
+        boxes = [b for sel in crop for b in _boxes(pg, sel)]
+        if not boxes:
+            return
+        vh = pg.viewport_size["height"]
+        top = min(b["y"] for b in boxes)
+        bottom = max(b["y"] + b["height"] for b in boxes)
+        # Only when the content itself is cut and would fit once scrolled; the margin alone may stop at the edge.
+        if bottom <= vh + 1 or bottom - top > vh:
+            return
+        for sel in crop:
+            loc = pg.locator(sel)
+            if loc.count():
+                # Instant, not smooth: marks are placed from window positions read right after this.
+                loc.first.evaluate("e => e.scrollIntoView({block: 'center', behavior: 'instant'})")
+                break
+        pg.wait_for_timeout(400)
+
+    def save(self, pg, name, marks=(), crop=None, pad=14, full=False, long_list=False):
         """Mark, crop and save. marks: (selector, number or None, side, nth). crop: selectors whose
-        union is kept, plus pad. Missing elements are reported, never guessed."""
+        union is kept, plus pad. Missing elements are reported, never guessed. long_list: the crop
+        includes a list longer than the window on purpose (the picture shows its top rows only)."""
+        if crop:
+            self._into_view(pg, crop, pad)
         items = []
         for m in marks:
             m = list(m)
@@ -182,6 +211,10 @@ class Shots:
                     "width": min(vw, right + pad + 36) - x,
                     "height": min(vh, bottom + pad + 36) - y,
                 }
+                if (bottom > vh + 1 and not long_list) or right > vw + 1:
+                    # The content itself runs past the window edge: say so, never save it quietly.
+                    print(f"  CUT crop {name}: {crop} runs past the {vw}x{vh} window", flush=True)
+                    self.cut.append(name)
             else:
                 print(f"  MISSING crop: {crop}", flush=True)
         path = OUT / f"{name}.png"
@@ -231,6 +264,7 @@ def capture(s: Shots):
         marks=[(".tabs", 1, "bottom"), ("#add-toggle", 2, "left"), ("#q", 3, "bottom")],
         crop=["header.top", "#sidebar", "#vspacer .vrow"],
         pad=0,
+        long_list=True,
     )
     pg.click("#add-toggle")
     pg.wait_for_selector("#signin-add", timeout=20000)
@@ -312,6 +346,7 @@ def capture(s: Shots):
         marks=[(".vrow .pill", 1, "left", 0), ("#group", 2, "bottom"), ("#views-btn", 3, "left")],
         crop=["#vlist", ".toolbar"],
         pad=0,
+        long_list=True,
     )
     pg.context.close()
     pg = s.page(query="q=garden%20status:new", ready="#vspacer .vrow")
@@ -320,6 +355,7 @@ def capture(s: Shots):
         "06-search",
         marks=[("#q", 1, "bottom"), (".vrow mark", 2, "left", 0)],
         crop=["#q", "#vspacer .vrow"],
+        long_list=True,
     )
     pg.click("#q-help")
     pg.wait_for_timeout(500)
@@ -347,7 +383,8 @@ def capture(s: Shots):
         crop=[".toolbar, #sel-new", "#actionbar"],
         pad=6,
     )
-    # harvest a few and show the queue
+    # harvest a few and show the queue; a taller window so the open Details fit without scrolling
+    pg.set_viewport_size({"width": 1280, "height": 1300})
     pg.click("#sel-clear")
     for i in range(3):
         pg.locator("#vspacer .vrow input[type=checkbox]").nth(i).check()
@@ -396,7 +433,7 @@ def capture(s: Shots):
     pg.wait_for_selector("#drawer h3:has-text('Saved file')", timeout=20000)
     s.save(pg, "14-details", crop=["#drawer"], pad=0)
     pg.context.close()
-    pg = s.page(query="v=stats", ready=".tile", height=1300)
+    pg = s.page(query="v=stats", ready=".tile", height=1600)
     s.save(pg, "15-stats", crop=[".tile", ".stats-grid"])
     pg.context.close()
 
@@ -558,6 +595,7 @@ def capture(s: Shots):
         ],
         crop=["#chips", "#sel-new", "#vspacer .vrow"],
         pad=0,
+        long_list=True,
     )
     pg.context.close()
 
@@ -636,3 +674,5 @@ def capture(s: Shots):
 if __name__ == "__main__":
     made = run()
     print(f"{len(made)} shots in {OUT}")
+    if CUT:
+        raise SystemExit(f"{len(CUT)} picture(s) cut at the window edge: {', '.join(CUT)}")
