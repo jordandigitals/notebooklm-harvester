@@ -28,7 +28,13 @@ from tests.ui.demo_server import DemoServer  # noqa: E402
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "shots"
 MARK = "#e8590c"  # annotation colour: stands out from the app's blue
 # DOWNLOAD_S keeps a harvest running long enough for picture 10 to show Stop (the job ended in about 2 s).
-FAST = {"NLH_DEMO_ASK_S": "0.4", "NLH_DEMO_GEN_S": "3", "NLH_DEMO_POLL_S": "0.4", "NLH_DEMO_PAUSE_S": "1", "NLH_DEMO_DOWNLOAD_S": "2"}
+FAST = {
+    "NLH_DEMO_ASK_S": "0.4",
+    "NLH_DEMO_GEN_S": "3",
+    "NLH_DEMO_POLL_S": "0.4",
+    "NLH_DEMO_PAUSE_S": "1",
+    "NLH_DEMO_DOWNLOAD_S": "2",
+}
 
 MARK_JS = """
 (items) => {
