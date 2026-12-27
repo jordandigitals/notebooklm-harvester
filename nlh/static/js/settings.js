@@ -160,7 +160,7 @@ export async function renderSettings() {
   kbox.id = "keepalive";
   kbox.checked = st.keepalive !== false;
   kbox.addEventListener("change", () => save({ keepalive: kbox.checked }, kbox.checked ? "The app will ask Google to refresh your sign-ins." : "The app no longer asks Google to refresh your sign-ins."));
-  klab.append(kbox, el("span", "lbl", "Keep sign-ins fresh while the app is open"));
+  klab.append(kbox, el("span", "lbl", "Ask Google to refresh sign-ins while the app is open"));
   signins.append(klab);
   loadNotFresh().then((ids) => {
     if (ids.size) signins.append(el("p", "notice notice-warn", "These sign-ins are not being renewed in the background; they still last about 2 hours."));

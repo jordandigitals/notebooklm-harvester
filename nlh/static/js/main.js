@@ -58,7 +58,7 @@ async function pollSession() {
   renderSessionJob(null);
   const kind = job.state === "done" ? "ok" : job.state === "cancelled" ? "warn" : "bad";
   toast(job.message || `${job.title}: ${STATUS_TEXT[job.state] || job.state}`, kind, 7000);
-  if (job.kind === "add" && job.account_id) { lib.account = job.account_id; lib.scope = "account"; show($("add-panel"), false); }
+  if (job.kind === "add" && job.account_id) { lib.account = job.account_id; lib.scope = "account"; acctState.saveScope(); show($("add-panel"), false); }
   await reload();
 }
 
@@ -91,7 +91,7 @@ async function poll() {
   notifyIfAway(job);
   const kind = job.state === "done" ? "ok" : job.state === "cancelled" ? "warn" : "bad";
   toast(job.message || `${job.title}: ${STATUS_TEXT[job.state] || job.state}`, kind, 7000);
-  if (job.kind === "add" && job.account_id) { lib.account = job.account_id; lib.scope = "account"; show($("add-panel"), false); }
+  if (job.kind === "add" && job.account_id) { lib.account = job.account_id; lib.scope = "account"; acctState.saveScope(); show($("add-panel"), false); }
   await reload();
   // Another job may have been queued meanwhile (Refresh all accounts).
   const st = await api("/api/state");
@@ -326,22 +326,35 @@ async function init() {
   const rememberFlag = (key) => (value) => api("/api/settings", { method: "POST", body: { [key]: value } }).catch(() => {});
   acctState.cardOpen = Boolean(app.settings.account_card_open);
   acctState.saveCardOpen = rememberFlag("account_card_open");
+  // The Library reopens on the account last chosen. A phone only reads settings: it starts on all accounts.
+  if (!role.phone) {
+    acctState.saveScope = () => api("/api/settings", { method: "POST", body: { library_scope: lib.scope, library_account: lib.account } }).catch(() => {});
+  }
   setQueuePrefs(app.settings.job_details_open, rememberFlag("job_details_open"));
   lib.startJob = startJob;
   adjustAddPanel();
 
   const view = decode(location.search);
-  if (!hasState(location.search)) {
+  const fresh = !hasState(location.search); // read once: loading the list writes the address
+  let reopened = null; // the remembered account, checked against the list once it is loaded
+  if (fresh) {
     lib.sort = app.settings.sort || "newest";
     lib.group = app.settings.group || "none";
+    if (!role.phone) {
+      reopened = app.settings.library_account ?? null;
+      lib.account = reopened;
+      if (reopened !== null && app.settings.library_scope === "account") lib.scope = "account";
+    }
   }
   $("sort").value = lib.sort;
   $("group").value = lib.group;
   $("q").value = lib.query;
   show($("q-clear"), !!lib.query);
   await loadLibrary();
+  // The remembered account is gone: show all accounts, never another account in its place.
+  if (reopened !== null && lib.scope === "account" && lib.account !== reopened) { lib.scope = "all"; apply(); renderFilters(); }
   carryOverPositions(); // resume playback: one time, from this browser's older store (not awaited)
-  if (!hasState(location.search) && app.settings.default_view) {
+  if (fresh && app.settings.default_view) {
     const v = lib.views.find((x) => x.name === app.settings.default_view);
     if (v) applyView(v);
   }
@@ -362,6 +375,7 @@ async function init() {
       lib.scope = b.dataset.scope;
       if (lib.scope === "account" && lib.account === null && lib.accounts.size) lib.account = [...lib.accounts.keys()][0];
       syncScopeButtons(); apply(); renderFilters(); renderAccountList(); renderAccountCard();
+      acctState.saveScope();
     });
   }
   const remember = (key, value) => api("/api/settings", { method: "POST", body: { [key]: value } }).catch(() => {});

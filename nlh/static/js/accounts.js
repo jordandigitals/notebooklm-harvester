@@ -4,7 +4,7 @@ import { $, el, icon, button, pill, show, plural } from "./dom.js";
 import { toast, dialog } from "./ui.js";
 import { lib, apply, renderFilters } from "./library.js";
 
-export const acctState = { windows: false, interactive: true, startJob: null, busy: () => false, sessionBusy: () => false, defaultOutput: "", cardOpen: false, saveCardOpen: () => {}, notFresh: new Set() };
+export const acctState = { windows: false, interactive: true, startJob: null, busy: () => false, sessionBusy: () => false, defaultOutput: "", cardOpen: false, saveCardOpen: () => {}, saveScope: () => {}, notFresh: new Set() };
 
 /** Draw the sidebar account list. */
 export function renderAccountList() {
@@ -24,6 +24,7 @@ export function renderAccountList() {
       renderFilters();
       renderAccountList();
       renderAccountCard();
+      acctState.saveScope();
       $("sidebar").classList.remove("is-open");
     });
     li.append(b);

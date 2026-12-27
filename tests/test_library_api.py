@@ -153,6 +153,18 @@ def test_library_layout_flags_are_remembered(home):
             app_settings.save(bad)
 
 
+def test_last_account_is_remembered(home):
+    """The Library reopens on the account last chosen; the first time it shows all accounts."""
+    s = app_settings.load()
+    assert s["library_scope"] == "all" and s["library_account"] is None
+    app_settings.save({"library_scope": "account", "library_account": 3})
+    s = app_settings.load()
+    assert s["library_scope"] == "account" and s["library_account"] == 3
+    for bad in ({"library_scope": "one"}, {"library_account": "3"}, {"library_account": True}):
+        with pytest.raises(app_settings.SettingsError):
+            app_settings.save(bad)
+
+
 def test_unreachable_status_in_library(ledger, tmp_path):
     a = ledger.add_account("p1", "One")
     ledger.update_account(a.id, output_dir=str(tmp_path / "gone"))

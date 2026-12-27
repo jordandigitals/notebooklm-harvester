@@ -85,6 +85,9 @@ DEFAULTS = {
     # Library layout (D-032): the account card's More part and the harvest Details stay as left.
     "account_card_open": False,
     "job_details_open": False,
+    # The Library reopens on the account last chosen; "account" or "all" (Jordan, 2026-12-27).
+    "library_scope": "all",
+    "library_account": None,
     # Native app window (D-035): "window" (default) or "browser"; the window's last place on this computer.
     "open_in": "window",
     "window_bounds": None,
@@ -224,6 +227,12 @@ def validate(update: dict) -> dict:
         elif key in ("studio_ask_warned", "account_card_open", "job_details_open"):
             if not isinstance(value, bool):
                 raise SettingsError("That setting must be on or off.")
+        elif key == "library_scope":
+            if value not in ("all", "account"):
+                raise SettingsError("The Library shows all accounts or one account.")
+        elif key == "library_account":
+            if value is not None and (not isinstance(value, int) or isinstance(value, bool)):
+                raise SettingsError("The remembered account is not valid.")
         elif key == "studio_language":
             value = _text(value, "The language", 12).strip()
             if not re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,4})?", value):

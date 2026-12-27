@@ -127,7 +127,7 @@ export function renderQueue(job, { onRetry, onCancel } = {}) {
 
   if (details) {
     details.hidden = !detailsOpen;
-    const done = items.filter(([, i]) => i.outcome).length;
+    const done = items.filter(([, i]) => i.outcome && i.outcome !== "cancelled").length; // as in summary()
     const left = running ? estimate(show) : null;
     details.append(el("p", "hint", `${done} of ${items.length} done · ${mmss(show.elapsed_s || 0)} elapsed`
       + (left !== null ? ` · about ${mmss(left)} left` : running && !done ? " · estimating time left" : "")

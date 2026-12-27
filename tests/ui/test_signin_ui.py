@@ -80,6 +80,9 @@ def test_continue_with_google_adds_in_demo(browser, server):
     page = open_add(browser, server)
     page.click("#signin-add")
     page.wait_for_selector("#acct-list >> text=demo.new@example.com", timeout=20000)
+    # The app now reopens on this new, still empty account: go back to all accounts for the next tests.
+    with page.expect_response(lambda r: r.url.endswith("/api/settings") and r.request.method == "POST"):
+        page.locator("[data-scope='all']").click()
     page.context.close()
 
 

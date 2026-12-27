@@ -72,5 +72,16 @@ def test_waits_for_a_link_and_stop_ends_the_wait(browser, server, width):
     _shot(page, f"waiting-{width}")
     page.locator("section.job button:has-text('Stop')").first.click()
     page.wait_for_selector("section.job :text('Nothing was saved')", timeout=10000)  # not after 30 s
+    page.wait_for_selector("section.job button:has-text('Clear finished')", timeout=10000)
+    # What Stop left out is not "done": the line and Details say the same.
+    assert page.inner_text("section.job .job-sum").startswith("0 of 1 done")
+    assert page.inner_text("section.job .job-details > p").startswith("0 of 1 done")
+    over = page.locator("section.job").evaluate(
+        """c => { const r = c.getBoundingClientRect().right;
+             return [...c.querySelectorAll(`.job-head, .job-head > *, .job-actions > *,
+                 .bar, .job-details, .job-items li`)]
+               .filter(e => e.getBoundingClientRect().right > r).map(e => e.className); }"""
+    )
+    assert over == []  # nothing runs past the card's edge
     _shot(page, f"stopped-{width}")
     ctx.close()

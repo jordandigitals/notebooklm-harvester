@@ -88,6 +88,6 @@ def test_diagnostics_reports_state_and_account_ids_only(server, keepalive_on):
 
 def test_sign_ins_section_fits_at_375px(browser, server, keepalive_on):
     ctx, page = open_settings(browser, server, width=375)
-    assert "Keep sign-ins fresh while the app is open" in page.locator("body").inner_text()
+    assert "Ask Google to refresh sign-ins while the app is open" in page.locator("body").inner_text()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     ctx.close()
