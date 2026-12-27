@@ -297,7 +297,13 @@ PROFILES = [
 ]
 
 
-def test_chrome_list_marks_added(client, ledger, monkeypatch, tmp_path):
+@pytest.fixture
+def chrome_route(monkeypatch):
+    """The Chrome-profile route as on a Mac, whatever system runs the tests (D-047)."""
+    monkeypatch.setattr(adapter, "chrome_route_available", lambda: True)
+
+
+def test_chrome_list_marks_added(client, chrome_route, ledger, monkeypatch, tmp_path):
     monkeypatch.setattr(adapter, "list_chrome_profiles", lambda *a: PROFILES)
     monkeypatch.setattr(adapter, "chrome_local_state", lambda: tmp_path / "Local State")
     ledger.add_account("p1", "Work", "J@example.com", "Profile 2")
@@ -310,14 +316,14 @@ def test_chrome_list_marks_added(client, ledger, monkeypatch, tmp_path):
     ]
 
 
-def test_chrome_list_empty_and_no_chrome(client, monkeypatch):
+def test_chrome_list_empty_and_no_chrome(client, chrome_route, monkeypatch):
     monkeypatch.setattr(adapter, "list_chrome_profiles", lambda *a: [])
     monkeypatch.setattr(adapter, "chrome_local_state", lambda: None)
     _, c = client
     assert c.get("/api/chrome", headers=H).get_json() == {"chrome": False, "profiles": []}
 
 
-def test_pick_runs_the_copy(client, ledger, monkeypatch):
+def test_pick_runs_the_copy(client, chrome_route, ledger, monkeypatch):
     calls = []
     monkeypatch.setattr(adapter, "list_chrome_profiles", lambda *a: PROFILES)
     monkeypatch.setattr(adapter, "chrome_running", lambda: False)
@@ -334,7 +340,7 @@ def test_pick_runs_the_copy(client, ledger, monkeypatch):
     assert ledger.accounts()[0].chrome_profile == "Profile 5"
 
 
-def test_chrome_add_tries_are_rate_limited(client, monkeypatch):
+def test_chrome_add_tries_are_rate_limited(client, chrome_route, monkeypatch):
     monkeypatch.setattr(adapter, "list_chrome_profiles", lambda *a: [])
     app, c = client
     app.config["CHROME_TRIES"].limit = 2

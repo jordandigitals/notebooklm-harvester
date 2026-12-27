@@ -121,6 +121,7 @@ async function loadState() {
   document.body.classList.toggle("is-phone", role.phone);
   acctState.windows = st.windows;
   acctState.interactive = st.interactive;
+  acctState.chromeRoute = st.chrome_route;
   lib.demo = st.demo;
   const banners = $("banners");
   // Tool and demo banners come from the server inside the page (no shift); only add the rest.
@@ -128,6 +129,7 @@ async function loadState() {
   banners.querySelector(".window-banner")?.remove();
   prefs.appWindow = !!st.app_window;
   prefs.windows = !!st.windows;
+  lib.chromeRoute = !!st.chrome_route;
   prefs.windowCapable = !!st.window_capable;
   // D-035: the app window could not open, so the page is in the browser. One plain line, dismissable.
   if (st.window_note && !role.phone && !sessionStorageGet("nlh-window-note-seen")) {

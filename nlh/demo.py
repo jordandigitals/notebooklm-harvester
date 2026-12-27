@@ -443,6 +443,10 @@ def install_fake_adapter() -> None:
     # The own sign-in window (D-029) is available in demo mode on every system; NLH_DEMO_NO_BROWSER=1
     # pretends neither Chrome nor Edge is installed (for the "needs Chrome or Edge" screenshots).
     adapter.interactive_available = lambda: True
+    # NLH_DEMO_CHROME_ROUTE=1 or 0 shows the Mac or the Windows add panel on any system (D-047).
+    route = os.environ.get("NLH_DEMO_CHROME_ROUTE")
+    if route in ("0", "1"):
+        adapter.chrome_route_available = lambda: route == "1"
     no_browser = os.environ.get("NLH_DEMO_NO_BROWSER") == "1"
     adapter.signin_browser = lambda: None if no_browser else "chrome"
     adapter.list_chrome_profiles = lambda *a: (

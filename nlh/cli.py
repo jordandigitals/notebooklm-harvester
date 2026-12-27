@@ -51,6 +51,8 @@ def _now() -> str:
 
 def cmd_chrome(ledger: Ledger, a) -> int:
     """List Chrome profiles with a signed-in account (names and emails only)."""
+    if not adapter.chrome_route_available():
+        sys.exit(adapter.NO_CHROME_ROUTE_MESSAGE)
     for prof, added in accounts.chrome_candidates(ledger):
         print(f"{prof.folder:<12} {prof.name:<16} {prof.email}{'  (added)' if added else ''}")
     return 0

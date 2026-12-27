@@ -116,46 +116,10 @@ def test_signed_in_cookie_names_are_names_only():
     assert adapter.SIGNED_IN_COOKIE_NAMES == {"SID", "__Secure-1PSID"}
 
 
-def test_windows_fix_finds_network_cookies_and_reads_with_key_file(tmp_path, monkeypatch):
-    """Windows Chrome keeps cookies in <profile>/Network/Cookies; the fix finds and reads them."""
-    import sys
-    import types
-
-    from notebooklm.cli import _chromium_profiles as cp
-
-    root = tmp_path / "User Data"
-    (root / "Profile 2" / "Network").mkdir(parents=True)
-    (root / "Profile 2" / "Network" / "Cookies").write_bytes(b"")  # empty fixture, no real data
-    (root / "Local State").write_text(
-        json.dumps({"profile": {"info_cache": {"Profile 2": {"name": "Work"}}}}), encoding="utf-8"
-    )
-    # Keep the module's own functions so monkeypatch restores them after the test.
-    monkeypatch.setattr(cp, "discover_chromium_profiles", cp.discover_chromium_profiles)
-    monkeypatch.setattr(cp, "read_chromium_profile_cookies", cp.read_chromium_profile_cookies)
-    monkeypatch.setattr(cp, "_user_data_dir", lambda name: root)
-    seen = {}
-
-    def fake_chromium_based(key_file, db, domains):
-        seen.update(key_file=key_file, db=db, domains=domains)
-        return [{"name": "SID", "domain": ".google.com"}]
-
-    fake_module = types.SimpleNamespace(chromium_based=fake_chromium_based)
-    monkeypatch.setitem(sys.modules, "rookie_cookies", fake_module)
-    adapter._windows_chrome_cookie_fix()
-
-    profiles = cp.discover_chromium_profiles("chrome")
-    assert [(p.directory_name, p.human_name) for p in profiles] == [("Profile 2", "Work")]
-    got = cp.read_chromium_profile_cookies(profiles[0], domains=[".google.com"])
-    assert got == [{"name": "SID", "domain": ".google.com"}]
-    assert seen["key_file"] == str(root / "Local State")
-    assert seen["db"] == str(root / "Profile 2" / "Network" / "Cookies")
-
-
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
         ("could not read chrome cookies: browser database is locked.", "Quit Chrome completely"),
-        ("importerror: dll load failed while importing rookie_cookies: ... virus ...", "Windows security"),
         ("no populated chrome profiles were found.", "no saved Google sign-in"),
         ("something else", "Details are in the log"),
     ],
@@ -165,7 +129,7 @@ def test_login_failure_messages_are_plain(text, expected):
 
 
 def test_cli_uses_windows_wrapper_only_on_windows(monkeypatch):
-    """On Windows sign-in commands run through nlh.adapter so the cookie fix applies."""
+    """On Windows sign-in commands run through nlh.adapter, which allows only those commands."""
     captured = {}
     monkeypatch.setattr(adapter, "_run_group", lambda cmd, env, timeout: captured.setdefault("cmd", cmd))
     monkeypatch.setattr(adapter.sys, "platform", "win32")
@@ -291,7 +255,6 @@ def test_library_cli_runs_only_sign_in_commands(args, allowed, monkeypatch):
     ran = []
     fake_cli = types.SimpleNamespace(main=lambda: ran.append(1))
     monkeypatch.setitem(sys.modules, "notebooklm.notebooklm_cli", fake_cli)
-    monkeypatch.setattr(adapter, "_windows_chrome_cookie_fix", lambda: None)
     if allowed:
         adapter.run_library_cli(args)
         assert ran == [1]
@@ -430,6 +393,7 @@ def test_signed_out_profile_gets_stale_message(home, monkeypatch):
         adapter.paths.storage_path("acct-x").write_text("{}")  # fixture only
         return subprocess.CompletedProcess(args, 0, "", "")
 
+    monkeypatch.setattr(adapter, "chrome_route_available", lambda: True)
     monkeypatch.setattr(adapter, "_cli", fake_cli)
     monkeypatch.setattr(
         adapter, "check_session", lambda name: adapter.SessionStatus("needs_sign_in", "needs sign in")

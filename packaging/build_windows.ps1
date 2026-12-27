@@ -36,6 +36,10 @@ if (-not (Test-Path "$BuildVenv\Scripts\python.exe")) {
 # Every build: a reused build environment must pick up new pinned requirements (0.3.0 added segno).
 & "$BuildVenv\Scripts\python.exe" -m pip install -q -r requirements.txt pyinstaller==6.22.3
 if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
+# D-047: the Windows app has no Chrome-profile route, so the library that reads Chrome's saved
+# sign-in must not be there. A build environment made before 0.4.20 may still hold it.
+& "$BuildVenv\Scripts\python.exe" -m pip uninstall -q -y rookie-cookies
+if ($LASTEXITCODE -ne 0) { throw "pip uninstall failed" }
 
 foreach ($p in @("build\pyinstaller", "dist\$Name")) { if (Test-Path $p) { Remove-Item -Recurse -Force $p } }
 Get-ChildItem dist -Filter "NotebookLM-Harvester-win-*" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
@@ -49,13 +53,15 @@ $Root = (Get-Location).Path
     --add-binary "$Root\$FfDir\bin\ffmpeg.exe;." `
     --add-binary "$Root\$FfDir\bin\ffprobe.exe;." `
     --collect-all notebooklm `
-    --collect-all rookie_cookies `
+    --exclude-module rookie_cookies `
     --collect-all playwright `
     --collect-all webview `
     --collect-all pythonnet `
     --collect-all clr_loader `
     nlh\app_entry.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
+& "$BuildVenv\Scripts\python.exe" packaging\check_windows_package.py "dist\$Name" build\pyinstaller
+if ($LASTEXITCODE -ne 0) { throw "The package holds the Chrome reader (D-047)" }
 
 Copy-Item nlh\static\THIRD-PARTY-NOTICES.txt "dist\$Name\"
 Copy-Item "$FfDir\LICENSE" "dist\$Name\FFMPEG-LICENSE.txt"
@@ -64,6 +70,8 @@ New-Item -ItemType Directory -Force $Stage | Out-Null
 Copy-Item -Recurse "dist\$Name" "$Stage\"
 Copy-Item nlh\static\THIRD-PARTY-NOTICES.txt, packaging\README-FIRST-win.txt "$Stage\"
 Compress-Archive -Path $Stage -DestinationPath "$Stage.zip" -Force
+& "$BuildVenv\Scripts\python.exe" packaging\check_windows_package.py "$Stage.zip"
+if ($LASTEXITCODE -ne 0) { throw "The zip holds the Chrome reader (D-047)" }
 Write-Host "Built $Stage.zip"
 "{0:N0} MB app folder" -f ((Get-ChildItem -Recurse "dist\$Name" | Measure-Object Length -Sum).Sum / 1MB)
 "{0:N0} MB zip" -f ((Get-Item "$Stage.zip").Length / 1MB)

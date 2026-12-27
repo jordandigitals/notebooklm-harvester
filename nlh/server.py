@@ -569,6 +569,7 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
             demo=demo.enabled(),
             interactive=adapter.interactive_available(),
             windows=paths.is_windows(),
+            chrome_route=adapter.chrome_route_available(),  # D-047: not on Windows
             window_capable=sys.platform in ("win32", "darwin"),  # D-035: the app window exists here
             portable=portable,
             portable_ack=(paths.app_home() / ".portable-ack").exists(),
@@ -641,6 +642,8 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
     @app.get("/api/chrome")
     def chrome():
         """Chrome profiles on this computer, read from Local State only (D-030; never logged)."""
+        if not adapter.chrome_route_available():
+            abort(404)  # D-047
         return jsonify(
             chrome=adapter.chrome_local_state() is not None,
             profiles=[
@@ -651,6 +654,8 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
 
     @app.post("/api/accounts/chrome")
     def add_chrome():
+        if not adapter.chrome_route_available():
+            abort(404)  # D-047
         folder = str(body().get("folder", ""))[:80]
         if not chrome_tries.allow():
             return jsonify(error="Too many tries. Wait a few minutes, then try again."), 429

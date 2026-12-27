@@ -4,7 +4,7 @@ import { $, el, icon, button, pill, show, plural } from "./dom.js";
 import { toast, dialog } from "./ui.js";
 import { lib, apply, renderFilters } from "./library.js";
 
-export const acctState = { windows: false, interactive: true, startJob: null, busy: () => false, sessionBusy: () => false, defaultOutput: "", cardOpen: false, saveCardOpen: () => {}, saveScope: () => {}, notFresh: new Set() };
+export const acctState = { windows: false, interactive: true, chromeRoute: true, startJob: null, busy: () => false, sessionBusy: () => false, defaultOutput: "", cardOpen: false, saveCardOpen: () => {}, saveScope: () => {}, notFresh: new Set() };
 
 /** Draw the sidebar account list. */
 export function renderAccountList() {
@@ -162,6 +162,7 @@ export function renderAccountCard() {
     if (!a.output_dir) addQuickPicks(card, a);
   }
   if (a.status === "ok" && acctState.notFresh.has(a.id)) card.append(notice("warn", "Not kept fresh: this sign-in may end within about 2 hours"));
+  if (a.status === "needs_sign_in" && a.chrome_profile && !acctState.chromeRoute) card.append(notice("info", "This account was added from Chrome. Press Sign in again to sign in through the app's own window."));
   if (a.long_folder) card.append(notice("warn", "This folder path is long for Windows. Titles are shortened automatically; a much deeper folder would be refused."));
   box.append(card);
 }
@@ -275,14 +276,13 @@ export async function loadChromeProfiles() {
 }
 
 /** Platform texts for the add panel. The own window comes first and is recommended on both
- * systems (D-029); the Chrome route sits behind "Use a Chrome profile instead". */
+ * systems (D-029); the Chrome route sits behind "Use a Chrome profile instead", never on Windows. */
 export function adjustAddPanel() {
-  if (acctState.windows) {
-    $("chrome-hint").textContent =
-      "Copies the Google sign-in from your Chrome. Quit Chrome completely first (also its icon near the clock). " +
-      "Windows Security may report the reader as \"Trojan InfoStealer\" because it reads Chrome's saved sign-in; " +
-      "it only reads the Google sign-in cookies it needs, on this computer. To allow it: Windows Security, " +
-      "Virus and threat protection, Protection history, select the entry, Actions, Allow on device.";
+  if (!acctState.chromeRoute) {
+    // Windows (D-047): the app's own window is the only route.
+    show($("chrome-toggle"), false);
+    show($("add-chrome"), false);
+    return;
   }
   if (!acctState.interactive) {
     // A copy without the sign-in window: the Chrome list is the only route, shown at once.

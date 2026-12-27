@@ -344,7 +344,7 @@ function emptyState() {
   const box = el("div", "empty");
   if (!lib.accounts.size) {
     box.append(icon("user"), el("h2", "", "No accounts yet"),
-      el("p", "", "Add an account to see its notebooks: use Add account and pick a Chrome profile or sign in."));
+      el("p", "", `Add an account to see its notebooks: use Add account and ${lib.chromeRoute ? "pick a Chrome profile or sign in" : "sign in"}.`));
     return box;
   }
   const scopeAcct = lib.scope === "account" ? lib.accounts.get(lib.account) : null;

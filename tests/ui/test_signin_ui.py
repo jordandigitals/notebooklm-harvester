@@ -17,7 +17,8 @@ HELPER = "A Google window opens here. The app never sees your password."
 
 @pytest.fixture(scope="module")
 def server():
-    with DemoServer(rows=50) as srv:
+    # The route is not there on Windows (D-047); show it as on a Mac on every test system.
+    with DemoServer(rows=50, env={"NLH_DEMO_CHROME_ROUTE": "1"}) as srv:
         yield srv
 
 

@@ -35,7 +35,9 @@ def fake(monkeypatch, home):
         s = state["check"].pop(0) if len(state["check"]) > 1 else state["check"][0]
         return SessionStatus(s, s)
 
-    # Default: no own sign-in window, so these tests exercise the Chrome route on every OS.
+    # Default: no own sign-in window, so these tests exercise the Chrome route on every OS
+    # (Windows itself has none, D-047).
+    monkeypatch.setattr(adapter, "chrome_route_available", lambda: True)
     monkeypatch.setattr(adapter, "interactive_available", lambda: False)
     monkeypatch.setattr(adapter, "list_chrome_profiles", lambda *a: PROFILES)
     monkeypatch.setattr(adapter, "login_from_chrome", login_from_chrome)

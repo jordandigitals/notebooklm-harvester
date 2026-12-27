@@ -660,7 +660,6 @@ def run_library_cli(args: list[str]) -> None:
     """Run the library's own command line in this process.
 
     Used by the packaged app sub-command and by "python -m nlh.adapter" on Windows.
-    On Windows the Chrome cookie fix is applied first (see _windows_chrome_cookie_fix).
     """
     command = _cli_command(args)
     if command not in ALLOWED_CLI_COMMANDS:
@@ -668,8 +667,6 @@ def run_library_cli(args: list[str]) -> None:
             f"Refused: this app runs only {sorted(ALLOWED_CLI_COMMANDS)}, not {command!r}.", file=sys.stderr
         )
         raise SystemExit(2)
-    if sys.platform == "win32":
-        _windows_chrome_cookie_fix()
     from notebooklm.notebooklm_cli import main as library_main
 
     sys.argv = ["notebooklm", *args]
@@ -728,7 +725,7 @@ def _cli(args: list[str], timeout: int) -> subprocess.CompletedProcess:
 
     Packaged app: the executable runs the library itself (LIBRARY_CLI_FLAG). Source run on
     Windows: through this module (python -m nlh.adapter). Both go via run_library_cli,
-    which applies the Windows Chrome cookie fix before handing over to the library.
+    which lets only the sign-in commands through.
     """
     if getattr(sys, "frozen", False):
         cmd = [sys.executable, LIBRARY_CLI_FLAG, *args]
@@ -839,8 +836,6 @@ def _login_failure_message(text: str) -> str:
             "Chrome is still open, so its sign-in could not be read. "
             "Quit Chrome completely (also its icon near the clock), then try again."
         )
-    if "dll load failed" in text or "virus" in text:
-        return "Windows security blocked the part that reads Chrome's sign-in. See INSTALL.md, Windows notes."
     if sys.platform == "darwin" and ("keychain" in text or "safe storage" in text or "decrypt" in text):
         return (
             "macOS did not let the app read Chrome's saved sign-in. Try again and, when macOS asks "
@@ -862,6 +857,20 @@ CHROME_OPEN_MESSAGE = (
     "Chrome is open, so its sign-in cannot be read. Quit Chrome completely "
     "(also its icon near the clock), then try again."
 )
+
+
+NO_CHROME_ROUTE_MESSAGE = (
+    "Adding an account from a Chrome profile is not available on Windows. Use Continue with Google instead."
+)
+
+
+def chrome_route_available() -> bool:
+    """True if accounts can be added from a Chrome profile: Mac and Linux, never Windows (D-047).
+
+    The part that reads Chrome's saved sign-in is blocked by Microsoft Defender, so Windows
+    leaves it out and signs in through the app's own window only.
+    """
+    return not paths.is_windows()
 
 
 def chrome_running() -> bool:
@@ -888,6 +897,8 @@ def login_from_chrome(
     profile_name: str, chrome_folder: str, email: str, verify: bool = True
 ) -> SessionStatus:
     """Save a session from an already signed-in Chrome profile (reads local cookies once)."""
+    if not chrome_route_available():
+        return SessionStatus("needs_sign_in", NO_CHROME_ROUTE_MESSAGE)
     try:
         proc = _cli(
             [
@@ -1139,62 +1150,6 @@ def list_chrome_profiles(local_state: Path | None = None) -> list[ChromeProfile]
         for folder, info in cache.items()
     ]
     return sorted((p for p in out if p.email), key=lambda p: p.folder)
-
-
-# ------------------------------------------------- Windows Chrome cookie fix
-
-
-def _windows_chrome_cookie_fix() -> None:
-    """Point the pinned library at the folder where Windows Chrome keeps its cookies.
-
-    Chrome on Windows stores each profile's cookie database in <profile>/Network/Cookies.
-    notebooklm-py 0.8.2 (and 0.8.6, checked 2026-11-13) looks only for <profile>/Cookies,
-    so it finds no profile, and its reader cannot locate Chrome's key file from the
-    Network folder. This adds the Network/Cookies profiles and reads them with Chrome's
-    "Local State" key file. It runs only inside the sign-in subprocess on Windows and
-    reads cookies exactly as the library would. Remove it once the library does this.
-    """
-    from notebooklm.cli import _chromium_profiles as cp
-
-    original_discover = cp.discover_chromium_profiles
-    original_read = cp.read_chromium_profile_cookies
-
-    def discover(browser_name):
-        found = list(original_discover(browser_name))
-        if not cp.is_chromium_browser(browser_name):
-            return found
-        key = cp._canonical_chromium_browser_name(browser_name)
-        root = cp._user_data_dir(key)
-        if root is None or not root.is_dir():
-            return found
-        known = {p.directory_name for p in found}
-        names = cp._load_local_state_names(root)
-        for entry in sorted(root.iterdir()):
-            db = entry / "Network" / "Cookies"
-            if entry.name in known or not cp._PROFILE_DIR_RE.match(entry.name) or not db.is_file():
-                continue
-            found.append(
-                cp.ChromiumProfile(
-                    browser=key,
-                    directory_name=entry.name,
-                    human_name=names.get(entry.name, entry.name),
-                    cookies_db=db,
-                )
-            )
-        return found
-
-    def read(profile, *, domains):
-        db = Path(profile.cookies_db)
-        if db.parent.name == "Network":
-            import rookie_cookies
-
-            return rookie_cookies.chromium_based(
-                str(db.parent.parent.parent / "Local State"), str(db), domains
-            )
-        return original_read(profile, domains=domains)
-
-    cp.discover_chromium_profiles = discover
-    cp.read_chromium_profile_cookies = read
 
 
 if __name__ == "__main__":

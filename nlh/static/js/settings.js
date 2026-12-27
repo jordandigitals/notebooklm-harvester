@@ -153,7 +153,7 @@ export async function renderSettings() {
   }
 
   // sign-ins (D-043): keep own-window sign-ins fresh while the app is open
-  const signins = section("Sign-ins", "While the app is open, it asks Google every 20 minutes to refresh the sign-in of each account you signed in to through the app's own window. Accounts added from Chrome are left alone. If the computer sleeps for hours, an account may still need Sign in again.");
+  const signins = section("Sign-ins", `While the app is open, it asks Google every 20 minutes to refresh the sign-in of each account you signed in to through the app's own window.${acctState.chromeRoute ? " Accounts added from Chrome are left alone." : ""} If the computer sleeps for hours, an account may still need Sign in again.`);
   const klab = el("label", "check");
   const kbox = el("input");
   kbox.type = "checkbox";

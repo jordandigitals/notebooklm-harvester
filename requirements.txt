@@ -1,5 +1,9 @@
 # Runtime dependencies, pinned (D-014, D-016).
-notebooklm-py[cookies,browser]==0.8.2
+# The "cookies" extra (rookie-cookies) reads Chrome's saved sign-in for the "Use a Chrome profile"
+# route. Windows leaves both out (D-047); elsewhere the reader is pinned too.
+notebooklm-py[browser]==0.8.2; sys_platform == "win32"
+notebooklm-py[cookies,browser]==0.8.2; sys_platform != "win32"
+rookie-cookies==0.6.0; sys_platform != "win32"
 flask==3.1.3
 segno==1.6.6
 # Native app window (D-035). Windows: the WebView2 backend. pythonnet must be 3.2 or later:

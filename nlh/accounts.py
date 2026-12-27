@@ -95,6 +95,8 @@ def chrome_candidates(ledger: Ledger) -> list[tuple[ChromeProfile, bool]]:
 
 def add_from_chrome(ledger: Ledger, folder: str) -> tuple[Account, SessionStatus]:
     """Add an account from a signed-in Chrome profile (reads its cookies once, locally)."""
+    if not adapter.chrome_route_available():
+        raise AccountError(adapter.NO_CHROME_ROUTE_MESSAGE)
     match = [p for p in adapter.list_chrome_profiles() if p.folder == folder]
     if not match:
         raise AccountError("That Chrome profile was not found on this computer.")
@@ -168,9 +170,10 @@ def uses_own_signin(acct: Account) -> bool:
     Always for accounts signed in directly. Also for accounts copied from Chrome, on Mac and
     Windows alike (D-022 on Windows, Chat ruling 2026-11-16 on the Mac): a Chrome copy goes
     stale while Chrome runs, so the account moves to its own sign-in, which lasts longer.
-    Only a copy of the app without the sign-in window keeps re-reading Chrome.
+    Only a copy of the app without the sign-in window keeps re-reading Chrome; Windows never
+    does (D-047).
     """
-    if not acct.chrome_profile:
+    if not acct.chrome_profile or not adapter.chrome_route_available():
         return True
     return adapter.interactive_available()
 
