@@ -40,7 +40,7 @@ PHONE = HERE / "real-phone"
 sys.path.insert(0, str(ROOT))
 from nlh import __version__ as APP_VERSION  # noqa: E402
 
-MANUAL_VERSION = "v7"
+MANUAL_VERSION = "v8"
 BUILT = date.today().strftime("%d %b %Y").lstrip("0")
 # Two editions from one source. "public" (the GitHub release) is built from this file alone. "full" is the
 # owner's copy: it also needs a private JSON file kept OUTSIDE this public repo (--private PATH, or the
@@ -572,7 +572,7 @@ def build():
         "One folder for several accounts",
     )
     S += wrong(
-        "The account says <b>Sign in again</b>: press it and sign in; your saved MP3s are not affected. You can do this while a harvest runs: the sign-in shows in its own line above the harvest. For the account being harvested it waits until that harvest ends and says so; if that takes more than 5 minutes it stops by itself, so no Google window opens long after you pressed it (press Sign in again when you are ready). A sign-in made in the app's own window lasts about 2 hours; when the background refresh did not renew it, the card says <b>Not kept fresh: this sign-in may end within about 2 hours</b>. "
+        "The account says <b>Sign in again</b>: press it and sign in; your saved MP3s are not affected. You can do this while a harvest runs: the sign-in shows in its own line above the harvest. For the account being harvested it waits until that harvest ends and says so; if that takes more than 5 minutes it stops by itself, so no Google window opens long after you pressed it (press Sign in again when you are ready). A sign-in made in the app's own window lasts about 2 hours, and its card says <b>Not kept fresh: this sign-in may end within about 2 hours</b>. "
         'Never sign in two accounts at the same moment. On Windows a very deep folder is refused with "This folder path is too long for Windows. Pick a shorter output folder."'
     )
     S += box(
@@ -776,7 +776,7 @@ def build():
             "<b>Appearance</b>: match system, light or dark.",
             "<b>Defaults</b>: a suggested folder for new accounts and the view to open with.",
             "<b>Open the app in</b>: App window (the default) or Browser.",
-            "<b>Sign-ins</b>: <b>Ask Google to refresh sign-ins while the app is open</b> (on by default). While the app is open it asks Google every 20 minutes to refresh the sign-in of accounts you signed in to through the app's own window. Accounts added from Chrome are left alone. For now this does not make sign-ins last longer: when a refresh did not renew them, the card says so and Settings shows <b>These sign-ins are not being renewed in the background; they still last about 2 hours.</b> Turn it off to stop the refresh.",
+            "<b>Sign-ins</b>: <b>Ask Google to refresh sign-ins while the app is open</b> (off by default). This refresh has not been seen to extend sign-ins, which still last about 2 hours. Turn it on only to test it. When on, the app asks Google every 20 minutes for each account you signed in to through the app's own window. Accounts added from Chrome are left alone.",
             "<b>Studio</b>, <b>Phone</b>, <b>Notifications</b> (a browser message when a long harvest ends; when the app opens in your browser. Native messages for the app window come with watch mode), <b>Diagnostics</b> (facts to include when asking for help; no account names, emails or sign-in data) and the trash for failed sign-ins.",
         ]
     )
@@ -1078,7 +1078,7 @@ def build():
             ],
             [
                 "Background sign-in refresh",
-                "Tried; did not extend own-window sign-ins (cause under test)",
+                "Off by default since 0.4.21; has not been seen to extend own-window sign-ins",
             ],
         ],
         [3.5, 3.0],
@@ -1088,7 +1088,7 @@ def build():
         [
             "iPhone: Add to Home Screen, play, and audio with the screen locked.",
             "An editor share (a notebook shared with you with edit rights).",
-            "Why the background refresh does not make sign-ins last longer than about 2 hours (a check runs at your next sign-in).",
+            "Why Google does not renew an own-window sign-in when the app asks it to (parked for now).",
             own(
                 "defender-untested-list",
                 "Windows Defender and SmartScreen on a PC that has never run the app.",
@@ -1117,7 +1117,7 @@ def build():
             ["You see", "Try this"],
             [
                 "Account says Sign in again, or the list is empty",
-                "Press Sign in again (it opens the Google window, also for accounts added from Chrome), then Refresh notebooks. Sign-ins end after about 2 hours, also with the background refresh on, so expect this when you come back to the app; the card says Not kept fresh when a sign-in was not renewed.",
+                "Press Sign in again (it opens the Google window, also for accounts added from Chrome), then Refresh notebooks. Sign-ins made in the app's own window end after about 2 hours, so expect this when you come back to the app; their card says Not kept fresh.",
             ],
             [
                 'The harvest line says "No download link yet. Trying again shortly"',

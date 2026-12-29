@@ -310,7 +310,7 @@ def capture(s: Shots):
         "03-account-card",
         marks=[
             ("#account-card button:has-text('Choose folder')", 1, "top"),
-            ("#account-card button:has-text('Refresh notebooks')", 2, "bottom"),
+            ("#account-card button:has-text('Refresh notebooks')", 2, "left"),
             ("#account-card button:has-text('Scan folder')", 3, "top"),
         ],
         crop=["#account-card"],
@@ -399,7 +399,7 @@ def capture(s: Shots):
     if pg.locator("#job-box .job-toggle").get_attribute("aria-expanded") != "true":
         pg.click("#job-box .job-toggle")  # Details open: each item's step (D-032)
     pg.wait_for_timeout(1500)
-    s.save(pg, "10-harvest-queue", marks=[("#job-box button:has-text('Stop')", 1, "left")], crop=["#job-box"])
+    s.save(pg, "10-harvest-queue", marks=[("#job-box button:has-text('Stop')", 1, "top")], crop=["#job-box"])
     pg.wait_for_function("!document.querySelector('#job-box .pill.st-running')", timeout=120000)
     pg.context.close()
 
