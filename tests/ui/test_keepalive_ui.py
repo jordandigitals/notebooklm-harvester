@@ -1,5 +1,5 @@
-"""Session keepalive (D-043) in a real browser, demo mode: the Settings checkbox, the stored
-setting, the diagnostics lines and the narrow-screen layout."""
+"""Sign-in refresh (D-043, off by default since D-048) in a real browser, demo mode: the Settings
+checkbox, the stored setting, the diagnostics lines and the narrow-screen layout."""
 
 import json
 import os
@@ -44,50 +44,59 @@ def post(srv, path, data):
 
 
 @pytest.fixture()
-def keepalive_on(server):
-    """Start and end every test with the setting on (its default)."""
-    post(server, "/api/settings", {"keepalive": True})
+def refresh_off(server):
+    """End every test with the setting off (its default)."""
     yield
-    post(server, "/api/settings", {"keepalive": True})
+    post(server, "/api/settings", {"signin_refresh": False})
 
 
 def open_settings(browser, server, width=1440):
     ctx = browser.new_context(viewport={"width": width, "height": 900}, bypass_csp=True)
     page = ctx.new_page()
     page.goto(server.url + "&v=settings")
-    page.wait_for_selector("#keepalive")
+    page.wait_for_selector("#signin-refresh")
     return ctx, page
 
 
-def test_keepalive_checkbox_is_on_by_default(browser, server, keepalive_on):
+def test_refresh_checkbox_is_off_by_default(browser, server, refresh_off):
+    assert server.api("/api/settings")["signin_refresh"] is False
     ctx, page = open_settings(browser, server)
-    assert page.is_checked("#keepalive")
+    assert not page.is_checked("#signin-refresh")
     ctx.close()
 
 
-def test_unchecking_and_checking_stores_the_setting(browser, server, keepalive_on):
+def test_checking_and_unchecking_stores_the_setting(browser, server, refresh_off):
     ctx, page = open_settings(browser, server)
-    page.uncheck("#keepalive")
-    page.wait_for_timeout(500)
-    assert server.api("/api/settings")["keepalive"] is False
-    page.check("#keepalive")
-    page.wait_for_timeout(500)
-    assert server.api("/api/settings")["keepalive"] is True
+    page.check("#signin-refresh")
+    page.wait_for_selector("text=They may still end after about 2 hours.")
+    assert server.api("/api/settings")["signin_refresh"] is True
+    page.reload()
+    page.wait_for_selector("#signin-refresh")
+    assert page.is_checked("#signin-refresh")
+    page.uncheck("#signin-refresh")
+    page.wait_for_selector("text=The app no longer asks Google to refresh your sign-ins.")
+    assert server.api("/api/settings")["signin_refresh"] is False
     ctx.close()
 
 
-def test_diagnostics_reports_state_and_account_ids_only(server, keepalive_on):
+def test_diagnostics_reports_state_and_account_ids_only(server, refresh_off):
     text = server.api("/api/diagnostics")["text"]
-    assert "Keep sign-ins fresh: on" in text
+    assert "Background sign-in refresh: off" in text and "\n  account " not in text
+    post(server, "/api/settings", {"signin_refresh": True})
+    text = server.api("/api/diagnostics")["text"]
+    assert "Background sign-in refresh: on" in text
     account_lines = [ln for ln in text.splitlines() if ln.startswith("  account ")]
     assert account_lines
     assert not any("@" in ln for ln in account_lines)
-    post(server, "/api/settings", {"keepalive": False})
-    assert "Keep sign-ins fresh: off" in server.api("/api/diagnostics")["text"]
 
 
-def test_sign_ins_section_fits_at_375px(browser, server, keepalive_on):
-    ctx, page = open_settings(browser, server, width=375)
+@pytest.mark.parametrize("width", [320, 375])
+def test_sign_ins_section_fits_on_a_phone_width(browser, server, refresh_off, width):
+    ctx, page = open_settings(browser, server, width=width)
+    assert (
+        "Off by default. This refresh has not been seen to extend sign-ins"
+        in page.locator("body").inner_text()
+    )
     assert "Ask Google to refresh sign-ins while the app is open" in page.locator("body").inner_text()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     ctx.close()

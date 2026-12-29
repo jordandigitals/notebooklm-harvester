@@ -4,7 +4,7 @@ import { $, el, icon, button, pill, show, plural } from "./dom.js";
 import { toast, dialog } from "./ui.js";
 import { lib, apply, renderFilters } from "./library.js";
 
-export const acctState = { windows: false, interactive: true, chromeRoute: true, startJob: null, busy: () => false, sessionBusy: () => false, defaultOutput: "", cardOpen: false, saveCardOpen: () => {}, saveScope: () => {}, notFresh: new Set() };
+export const acctState = { windows: false, interactive: true, chromeRoute: true, startJob: null, busy: () => false, sessionBusy: () => false, defaultOutput: "", cardOpen: false, saveCardOpen: () => {}, saveScope: () => {} };
 
 /** Draw the sidebar account list. */
 export function renderAccountList() {
@@ -38,17 +38,15 @@ export function syncScopeButtons() {
   for (const b of document.querySelectorAll("[data-scope]")) b.setAttribute("aria-pressed", b.dataset.scope === lib.scope ? "true" : "false");
 }
 
-/** Ask which sign-ins the background refresh is not renewing (D-045); redraw the card only on a change,
- * and never while someone is using it (typing a new name). */
+/** Ask again which sign-ins are not kept fresh (D-045, D-048); redraw the card only on a change, and never
+ * while someone is using it (typing a new name). */
 export async function loadNotFresh() {
   let ids;
-  try { ids = (await api("/api/signins")).not_fresh; } catch (e) { return acctState.notFresh; }
-  const same = ids.length === acctState.notFresh.size && ids.every((id) => acctState.notFresh.has(id));
-  if (!same && !$("account-card").contains(document.activeElement)) {
-    acctState.notFresh = new Set(ids);
-    renderAccountCard();
-  }
-  return new Set(ids);
+  try { ids = new Set((await api("/api/signins")).not_fresh); } catch (e) { return; }
+  const changed = [...lib.accounts.values()].filter((a) => a.not_fresh !== ids.has(a.id));
+  if (!changed.length || $("account-card").contains(document.activeElement)) return;
+  for (const a of changed) a.not_fresh = ids.has(a.id);
+  renderAccountCard();
 }
 
 /** The account card above the list: name, sign-in, folder, refresh, scan. */
@@ -161,7 +159,7 @@ export function renderAccountCard() {
     card.append(notice("info", "Choose a folder before harvesting. Any folder works, including one synced by Google Drive, MEGA or OneDrive."));
     if (!a.output_dir) addQuickPicks(card, a);
   }
-  if (a.status === "ok" && acctState.notFresh.has(a.id)) card.append(notice("warn", "Not kept fresh: this sign-in may end within about 2 hours"));
+  if (a.status === "ok" && a.not_fresh) card.append(notice("info", "Not kept fresh: this sign-in may end within about 2 hours"));
   if (a.status === "needs_sign_in" && a.chrome_profile && !acctState.chromeRoute) card.append(notice("info", "This account was added from Chrome. Press Sign in again to sign in through the app's own window."));
   if (a.long_folder) card.append(notice("warn", "This folder path is long for Windows. Titles are shortened automatically; a much deeper folder would be refused."));
   box.append(card);

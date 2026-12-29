@@ -1,9 +1,8 @@
-"""Session keepalive (D-043): while the app is open, try to keep each eligible account's sign-in fresh.
+"""Session keepalive (D-043): while the app is open, ask Google to refresh each eligible account's sign-in.
 
-Without it a desktop session lasted about 2.5 hours at most (measured 2026-11-30): Google's rotating
-freshness cookie needs a rotation request, and a session nobody uses gets none. Here, every 20 minutes
-each eligible account gets one poke (adapter.keepalive_poke, which also saves the rotated session through
-the library's own atomic writer).
+Off by default since 0.4.21 (D-048): it has not been seen to extend a sign-in. While it is off there is no
+thread, no timer and no request. When it is on, every 20 minutes each eligible account gets one poke
+(adapter.keepalive_poke, which also saves the session through the library's own atomic writer).
 
 Rules (Chat conditions A to G):
 - Eligible: signed in through the app's own window (no Chrome profile link, D-029), status "ok", and the
@@ -17,7 +16,8 @@ Rules (Chat conditions A to G):
   burst, never a loop, never a signed-out account.
 - One log line per poke result, UTC times, labels only (the account id), no values.
 - Honest results (D-045): "refreshed" only when the saved freshness cookies changed, otherwise "opened, not
-  refreshed (k in a row)". The second is not a failure: same schedule, no backoff, no stop.
+  refreshed (k in a row)". The second is not a failure: same schedule, no backoff, no stop. The account card
+  says "Not kept fresh" unless the latest poke really renewed the session, whether the switch is on or off.
 """
 
 from __future__ import annotations
@@ -71,7 +71,10 @@ class Keepalive:
         self.led, self.worker, self.poke, self.enabled = ledger, worker, poke, enabled
         self.clock, self.interval_s, self.backoff_s, self.tick_s = clock, interval_s, backoff_s, tick_s
         self.states: dict[int, PokeState] = {}
-        self._stop = threading.Event()
+        self.opened = self.renewed = 0  # pokes since the app started, for diagnostics
+        self._lock = threading.Lock()  # start and switch come from different threads
+        self._started = False  # serve() has started the app; before that a switch only stores the setting
+        self._stop = threading.Event()  # belongs to the running thread; each thread gets its own
         self._thread: threading.Thread | None = None
 
     # ------------------------------------------------------------ who
@@ -98,6 +101,8 @@ class Keepalive:
             if not self.eligible(acct):
                 if acct.id in self.states:  # signed out: the next sign-in starts with no verdict
                     self.states[acct.id].not_refreshed = 0
+                    if self.states[acct.id].last_result == "refreshed":
+                        self.states[acct.id].last_result = "not yet"
                 continue
             st = self._state(acct)
             if not st.stopped and st.next_due <= now:
@@ -142,7 +147,9 @@ class Keepalive:
             return self._failed(acct, st)
         st.last_at, st.failures = _utc_now(), 0
         st.next_due = self.clock() + self.interval_s
+        self.opened += 1
         if refreshed:
+            self.renewed += 1
             st.last_result, st.not_refreshed = "refreshed", 0
             log.info("keepalive account %d: refreshed", acct.id)
             return "refreshed"
@@ -175,30 +182,55 @@ class Keepalive:
     # ------------------------------------------------------------ run and show
 
     def start(self) -> None:
-        """Run the schedule on a daemon thread while the app is open (it ends with the app)."""
-        if self._thread is None:
-            self._thread = threading.Thread(target=self._loop, name="nlh-keepalive", daemon=True)
-            self._thread.start()
+        """The app has started: run the schedule if the switch is on, and say in the log which it is."""
+        with self._lock:
+            self._started = True
+        self.switch(self.enabled(), say=True)
 
-    def stop(self) -> None:
-        self._stop.set()
+    def switch(self, on: bool, say: bool = False) -> None:
+        """Follow the Settings switch: a daemon thread while on, none while off. A poke that is already
+        running when it is turned off finishes; no new one starts."""
+        with self._lock:
+            if not self._started or (on == (self._thread is not None) and not say):
+                return
+            if on and self._thread is None:
+                self._stop = threading.Event()
+                self._thread = threading.Thread(
+                    target=self._loop, args=(self._stop,), name="nlh-keepalive", daemon=True
+                )
+                self._thread.start()
+            elif not on and self._thread is not None:
+                self._stop.set()
+                self._thread = None
+                self.states = {}  # turned on again later: no old verdicts
+            log.info("sign-in refresh: %s", "on" if on else "off")
 
-    def _loop(self) -> None:
-        while not self._stop.wait(self.tick_s):
+    def _loop(self, stop: threading.Event) -> None:
+        while not stop.wait(self.tick_s):
             try:
                 self.tick()
             except Exception:  # the schedule never takes the app down
                 log.exception("keepalive tick failed")
 
     def not_fresh(self) -> list[int]:
-        """Ids of signed-in accounts whose latest pokes opened the session but renewed nothing (D-045)."""
+        """Ids of signed-in own-window accounts, except one whose latest poke really renewed the session
+        while the switch is on (D-045, D-048)."""
+        return [a.id for a in self.led.accounts() if self.is_not_fresh(a)]
+
+    def is_not_fresh(self, acct) -> bool:
+        if not self.eligible(acct):
+            return False
+        st = self.states.get(acct.id)
+        return not (st and st.last_result == "refreshed" and self.enabled())
+
+    def summary(self) -> str:
+        """The switch and what the pokes did since the app started, for diagnostics."""
         if not self.enabled():
-            return []
-        return [
-            a.id
-            for a in self.led.accounts()
-            if self.eligible(a) and (st := self.states.get(a.id)) and st.not_refreshed
-        ]
+            return "off"
+        if not self.opened:
+            return "on, not opened yet"
+        times = "1 time" if self.opened == 1 else f"{self.opened} times"
+        return f"on, opened {times}, {self.renewed or 'none'} renewed"
 
     def status(self) -> list[dict]:
         """One line of facts per account for diagnostics (labels only)."""

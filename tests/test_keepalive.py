@@ -386,21 +386,196 @@ def test_opened_but_not_refreshed_is_said_and_is_not_a_failure(ledger, caplog):
 
 def test_no_verdict_is_carried_over_to_a_new_sign_in(ledger):
     own, _c, _o = accounts(ledger)
-    k, _w, _clock = make(ledger, lambda a: False)
+    k, _w, _clock = make(ledger, lambda a: True)
     k.tick()
+    assert k.not_fresh() == []  # really renewed
     ledger.update_account(own.id, last_status="needs_sign_in")  # a read found it expired
-    assert k.not_fresh() == []
+    assert k.not_fresh() == []  # Sign in again never carries the hint
     k.tick()
     ledger.update_account(own.id, last_status="ok")
-    assert k.not_fresh() == []  # not known yet for the new session
+    assert k.not_fresh() == [own.id]  # the new session has not been renewed
 
 
-def test_switched_off_reports_nothing(ledger):
-    accounts(ledger)
-    k, _w, _clock = make(ledger, lambda a: False)
+# ---------------------------------------------------------------- off by default (D-048)
+
+
+def test_the_hint_shows_for_own_window_accounts_whatever_the_switch_says(ledger):
+    own, _chrome, _out = accounts(ledger)
+    k, _w, _clock = make(ledger, lambda a: True, enabled=False)
+    assert k.not_fresh() == [own.id]  # off: never the Chrome account, never the signed-out one
+    k.enabled = lambda: True
+    assert k.not_fresh() == [own.id]  # on, not opened yet
     k.tick()
+    assert k.not_fresh() == []  # on and really renewed
     k.enabled = lambda: False
-    assert k.not_fresh() == []
+    assert k.not_fresh() == [own.id]
+
+
+def _schedules():
+    return [t for t in threading.enumerate() if t.name == "nlh-keepalive" and t.is_alive()]
+
+
+def _until(cond, timeout=5.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end and not cond():
+        time.sleep(0.02)
+    return cond()
+
+
+@pytest.fixture
+def live(ledger):
+    """A schedule with a fast tick and a switch the test turns; it always ends with the test."""
+    accounts(ledger)
+    poked, on = [], [False]
+    k = ka.Keepalive(ledger, server.Worker(), lambda a: poked.append(a.id), lambda: on[0], tick_s=0.02)
+
+    def turn(value):
+        on[0] = value
+        k.switch(value)
+
+    yield k, poked, turn, on
+    turn(False)
+    assert _until(lambda: not _schedules())
+
+
+def test_off_runs_no_thread_and_pokes_nothing(live, caplog):
+    k, poked, _turn, _on = live
+    with caplog.at_level(logging.INFO, logger="nlh"):
+        k.start()
+        time.sleep(0.2)
+    assert _schedules() == [] and poked == []
+    assert [r.getMessage() for r in caplog.records] == ["sign-in refresh: off"]
+
+
+def test_the_switch_starts_and_stops_exactly_one_schedule(live, caplog):
+    k, poked, turn, _on = live
+    k.start()
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="nlh"):
+        turn(True)
+        turn(True)  # saved again without a change: nothing happens
+        assert len(_schedules()) == 1 and _until(lambda: len(poked) == 1)
+        turn(False)
+        assert _until(lambda: not _schedules())
+        for _ in range(5):  # quick changes never leave two running
+            turn(True)
+            turn(False)
+        turn(True)
+        assert _until(lambda: len(_schedules()) == 1)
+    said = [r.getMessage() for r in caplog.records if r.getMessage().startswith("sign-in refresh")]
+    assert said == ["sign-in refresh: on", "sign-in refresh: off"] * 6 + ["sign-in refresh: on"]
+
+
+def test_left_on_starts_with_the_app(live, caplog):
+    k, poked, _turn, on = live
+    on[0] = True
+    with caplog.at_level(logging.INFO, logger="nlh"):
+        k.start()
+    assert len(_schedules()) == 1 and _until(lambda: poked)
+    assert caplog.records[0].getMessage() == "sign-in refresh: on"
+
+
+def test_off_during_a_poke_lets_it_finish_and_starts_no_other(live):
+    k, poked, turn, _on = live
+    inside, release = threading.Event(), threading.Event()
+    k.poke = lambda a: (inside.set(), release.wait(5), poked.append(a.id))
+    k.start()
+    turn(True)
+    assert inside.wait(5)
+    turn(False)
+    assert poked == []
+    release.set()
+    assert _until(lambda: len(poked) == 1 and not _schedules())
+    time.sleep(0.1)
+    assert len(poked) == 1
+
+
+def test_summary_for_diagnostics(ledger):
+    own, _c, _o = accounts(ledger)
+    result = [False]
+    k, _w, clock = make(ledger, lambda a: result[0])
+    assert k.summary() == "on, not opened yet"
+    k.tick()
+    assert k.summary() == "on, opened 1 time, none renewed"
+    clock.t += ka.INTERVAL_S + 1
+    k.tick()
+    assert k.summary() == "on, opened 2 times, none renewed"
+    result[0] = True
+    clock.t += ka.INTERVAL_S + 1
+    k.tick()
+    assert k.summary() == "on, opened 3 times, 1 renewed"
+    k.enabled = lambda: False
+    assert k.summary() == "off"
+
+
+@pytest.mark.parametrize("stored", [True, False, None], ids=["was-on", "was-off", "fresh"])
+def test_off_after_the_update_whatever_was_stored(home, stored):
+    """0.4.20 stored "keepalive" as on even when nobody touched it, so it is not read (Chat, D-048)."""
+    from nlh import paths
+    from nlh import settings as app_settings
+
+    f = paths.app_home() / "settings.json"
+    if stored is not None:
+        f.write_text(json.dumps({"keepalive": stored, "theme": "dark"}), encoding="utf-8")
+    assert app_settings.load()["signin_refresh"] is False
+    app_settings.save({"sort": "oldest"})
+    kept = json.loads(f.read_text(encoding="utf-8"))
+    assert "keepalive" not in kept and kept["signin_refresh"] is False
+    assert kept["theme"] == ("auto" if stored is None else "dark")
+    app_settings.save({"signin_refresh": True})  # a later choice is kept
+    app_settings.save({"sort": "newest"})
+    assert app_settings.load()["signin_refresh"] is True
+    with pytest.raises(app_settings.SettingsError):
+        app_settings.save({"signin_refresh": "yes"})
+
+
+def test_diagnostics_and_the_switch_through_the_api(ledger):
+    own, _c, _o = accounts(ledger)
+    app = server.create_app(TOKEN, ledger)
+    c, h = app.test_client(), {"X-NLH-Token": TOKEN}
+    text = c.get("/api/diagnostics", headers=h).get_json()["text"]
+    assert "Background sign-in refresh: off" in text and f"  account {own.id}:" not in text
+    assert c.post("/api/settings", json={"signin_refresh": True}, headers=h).status_code == 200
+    text = c.get("/api/diagnostics", headers=h).get_json()["text"]
+    assert "Background sign-in refresh: on, not opened yet" in text and f"  account {own.id}:" in text
+    assert _schedules() == []  # only the running app (serve) has a schedule
+
+
+@pytest.mark.parametrize("action", ["harvest", "refresh", "check"])
+def test_an_ended_sign_in_still_puts_sign_in_again_on_the_card(ledger, tmp_path, monkeypatch, action):
+    """With the refresh off nothing looks at an idle account, so each of these must say it (ruling 7b)."""
+    from nlh import adapter
+    from nlh.adapter import AudioOverview, Notebook
+
+    own, _c, _o = accounts(ledger)
+    ledger.update_account(own.id, output_dir=str(tmp_path))
+    app = server.create_app(TOKEN, ledger)
+    c, h = app.test_client(), {"X-NLH-Token": TOKEN}
+
+    def card():
+        views = c.get("/api/library", headers=h).get_json()["accounts"]
+        return next((a["status"], a["not_fresh"]) for a in views if a["id"] == own.id)
+
+    def run(path, data=None):
+        job = c.post(f"/api/accounts/{own.id}/{path}", json=data or {}, headers=h).get_json()["id"]
+        state = lambda: c.get(f"/api/jobs/{job}", headers=h).get_json()["state"]  # noqa: E731
+        assert _until(lambda: state() not in ("queued", "running"), 20)
+        return state()
+
+    def ended(*a, **k):
+        raise AdapterError("This account's Google sign-in has expired. Use Sign in again.", "needs_sign_in")
+
+    ov = AudioOverview("a1", "One", "nb-1", "Notebook", None, "completed")
+    monkeypatch.setattr(adapter, "list_library", lambda *a, **k: [(Notebook("nb-1", "Notebook", None), [ov])])
+    assert run("refresh") == "done"
+    assert card() == ("ok", True)
+    monkeypatch.setattr(adapter, "list_library", ended)
+    monkeypatch.setattr(adapter, "download_overview", ended)
+    monkeypatch.setattr(
+        adapter, "check_session", lambda n: adapter.SessionStatus("needs_sign_in", "Sign in again.")
+    )
+    assert run(action, {"all_new": True}) == "failed"
+    assert card() == ("needs_sign_in", False)
 
 
 def _fake_session(value, extra="x"):

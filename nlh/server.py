@@ -370,7 +370,7 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
         led,
         worker,
         poke=lambda acct: accounts.with_session(led, acct, lambda: adapter.keepalive_poke(acct.profile_name)),
-        enabled=lambda: bool(app_settings.load().get("keepalive", True)),
+        enabled=lambda: bool(app_settings.load()["signin_refresh"]),
         # NLH_KEEPALIVE_TICK_S: tests only, so a screen test does not wait half a minute for the first poke.
         tick_s=float(os.environ.get("NLH_KEEPALIVE_TICK_S") or keepalive_mod.TICK_S),
     )
@@ -506,6 +506,7 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
             # D-023: warn on Windows when the output folder itself is long.
             "long_folder": paths.is_windows() and len(a.output_dir or "") > naming.LONG_FOLDER_WARNING_CHARS,
             "status": a.last_status or "unknown",
+            "not_fresh": app.config["KEEPALIVE"].is_not_fresh(a),  # D-045, D-048
             "last_checked": a.last_checked,
             "saved_count": len(saved),
         }
@@ -1104,8 +1105,8 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
             f"Resume playback: {'on' if led.positions_ok else 'off (the copy before the upgrade failed)'}",
         ]
         ka = app.config["KEEPALIVE"]
-        lines.append(f"Keep sign-ins fresh: {'on' if app_settings.load().get('keepalive', True) else 'off'}")
-        for s in ka.status():
+        lines.append(f"Background sign-in refresh: {ka.summary()}")
+        for s in ka.status() if ka.enabled() else []:
             lines.append(
                 f"  account {s['id']}: {s['state']}"
             )  # ids only: diagnostics carry no account details
@@ -1154,7 +1155,7 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
 
     @app.get("/api/signins")
     def signins():
-        """Accounts whose sign-in the background refresh is not renewing (D-045); ids only."""
+        """Accounts whose sign-in is not being kept fresh (D-045, D-048); ids only."""
         return jsonify(not_fresh=app.config["KEEPALIVE"].not_fresh())
 
     @app.get("/api/settings")
@@ -1171,6 +1172,8 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
             saved = app_settings.save(data)
         except app_settings.SettingsError as exc:
             return jsonify(error=str(exc)), 400
+        if "signin_refresh" in data:  # D-048: takes effect at once
+            app.config["KEEPALIVE"].switch(saved["signin_refresh"])
         if data.get("default_output"):  # the Suggested folder is remembered too (D-033)
             saved = {**saved, "recent_folders": app_settings.remember_folder(data["default_output"])}
         return jsonify(saved)
@@ -1827,7 +1830,7 @@ def serve(open_browser: bool = True) -> int:
     # The server runs in its own thread: a native window needs the main thread (D-035).
     server_thread = threading.Thread(target=server.serve_forever, name="nlh-server", daemon=True)
     server_thread.start()
-    app.config["KEEPALIVE"].start()  # D-043: only while the app is open; the thread ends with it
+    app.config["KEEPALIVE"].start()  # D-043, D-048: only if switched on, and only while the app is open
     try:
         if open_browser:
             _show(app, cfg, url, port)

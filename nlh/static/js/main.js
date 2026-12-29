@@ -410,7 +410,6 @@ async function init() {
     } catch (err) { toast(err.message, "bad"); }
   });
   if (!role.phone) { // D-045: refreshes run in the background, so the card asks about them now and then
-    loadNotFresh();
     setInterval(() => { if (!document.hidden) loadNotFresh(); }, 60000);
   }
   document.addEventListener("keydown", onKey);

@@ -4,7 +4,7 @@ import { api } from "./api.js";
 import { $, el, button, size, plural } from "./dom.js";
 import { toast, confirmDialog } from "./ui.js";
 import { UNITS, toDisplay, checkPause, describe } from "./duration.js";
-import { openFolderPicker, acctState, loadNotFresh } from "./accounts.js";
+import { openFolderPicker, acctState } from "./accounts.js";
 
 export const prefs = { settings: null, views: [], onTheme: () => {}, appWindow: false, windows: false, windowCapable: false };
 
@@ -152,19 +152,16 @@ export async function renderSettings() {
     notes.append(el("p", "hint notify-window-note", "Notifications work when the app is open in your browser."));
   }
 
-  // sign-ins (D-043): keep own-window sign-ins fresh while the app is open
-  const signins = section("Sign-ins", `While the app is open, it asks Google every 20 minutes to refresh the sign-in of each account you signed in to through the app's own window.${acctState.chromeRoute ? " Accounts added from Chrome are left alone." : ""} If the computer sleeps for hours, an account may still need Sign in again.`);
+  // sign-ins (D-043): ask Google to refresh own-window sign-ins; off by default (D-048)
+  const signins = section("Sign-ins", `Off by default. This refresh has not been seen to extend sign-ins, which still last about 2 hours. Turn it on only to test it. When on, the app asks Google every 20 minutes for each account you signed in to through the app's own window.${acctState.chromeRoute ? " Accounts added from Chrome are left alone." : ""}`);
   const klab = el("label", "check");
   const kbox = el("input");
   kbox.type = "checkbox";
-  kbox.id = "keepalive";
-  kbox.checked = st.keepalive !== false;
-  kbox.addEventListener("change", () => save({ keepalive: kbox.checked }, kbox.checked ? "The app will ask Google to refresh your sign-ins." : "The app no longer asks Google to refresh your sign-ins."));
+  kbox.id = "signin-refresh";
+  kbox.checked = st.signin_refresh === true;
+  kbox.addEventListener("change", () => save({ signin_refresh: kbox.checked }, kbox.checked ? "The app will ask Google to refresh your sign-ins. They may still end after about 2 hours." : "The app no longer asks Google to refresh your sign-ins."));
   klab.append(kbox, el("span", "lbl", "Ask Google to refresh sign-ins while the app is open"));
   signins.append(klab);
-  loadNotFresh().then((ids) => {
-    if (ids.size) signins.append(el("p", "notice notice-warn", "These sign-ins are not being renewed in the background; they still last about 2 hours."));
-  });
 
   // where the app opens (D-035, Windows and Mac)
   let wcard = null;
