@@ -201,6 +201,11 @@ def test_axe_queue(browser, width, scheme):
         enqueue(page)
         page.locator(".kept-plan").first.locator("button", has_text="Make overviews").click()
         page.wait_for_selector(".make-panel")
+        # A toast still fading in is half transparent, and axe would report its text as low contrast.
+        page.wait_for_function(
+            "() => document.getAnimations().every(a =>"
+            " a.playState !== 'running' || a.effect.getTiming().iterations === Infinity)"
+        )
         page.add_script_tag(content=AXE.read_text(encoding="utf-8"))
         result = page.evaluate("async () => await axe.run(document, {resultTypes: ['violations']})")
         bad = [
