@@ -126,6 +126,18 @@ def partly_played(s) -> None:
     s.api(f"/api/position/{row['id']}", {"position_s": 750})
 
 
+def harvest_two_accounts(s, per_account=5) -> list[int]:
+    """Start a harvest of a few new overviews in the first two accounts; returns their account ids."""
+    rows, items, ids = s.api("/api/library")["rows"], [], []
+    for acct in s.api("/api/state")["accounts"][:2]:
+        new = [r for r in rows if r["account_id"] == acct["id"] and r["status"] == "new"]
+        new = [r for r in new if "glacier" not in r["title"].lower()]  # the demo makes those fail on purpose
+        ids.append(acct["id"])
+        items += [{"account_id": acct["id"], "artifact_id": r["artifact_id"]} for r in new[:per_account]]
+    s.api("/api/harvest", {"items": items})
+    return ids
+
+
 class Shots:
     """One demo server and browser for the whole run."""
 
@@ -385,21 +397,31 @@ def capture(s: Shots):
     s.save(
         pg,
         "09-select-new",
-        marks=[("#sel-new", 1, "bottom"), ("#sel-harvest", 2, "left"), ("#sel-include-shared", 3, "top")],
+        marks=[("#sel-new", 1, "bottom"), ("#sel-harvest", 2, "top"), ("#sel-include-shared", 3, "top")],
         crop=[".toolbar, #sel-new", "#actionbar"],
         pad=6,
     )
-    # harvest a few and show the queue; a taller window so the open Details fit without scrolling
-    pg.set_viewport_size({"width": 1280, "height": 1300})
-    pg.click("#sel-clear")
-    for i in range(3):
-        pg.locator("#vspacer .vrow input[type=checkbox]").nth(i).check()
-    pg.click("#sel-harvest")
-    pg.wait_for_selector("#job-box .job", timeout=20000)
-    if pg.locator("#job-box .job-toggle").get_attribute("aria-expanded") != "true":
-        pg.click("#job-box .job-toggle")  # Details open: each item's step (D-032)
-    pg.wait_for_timeout(1500)
-    s.save(pg, "10-harvest-queue", marks=[("#job-box button:has-text('Stop')", 1, "top")], crop=["#job-box"])
+    # harvest a few from two accounts at once (D-049) and show both lines; a taller window so the open
+    # Details fit without scrolling
+    pg.context.close()
+    accounts = harvest_two_accounts(s)
+    # The page is opened after the start, so it shows both harvests.
+    pg = s.page(query="status=new", ready="#job-box .job", height=1300)
+    for job in accounts:
+        pg.wait_for_selector(f"section.job[data-account='{job}'] .pill:has-text('Working')", timeout=20000)
+    toggle = pg.locator("#job-box section.job").nth(1).locator(".job-toggle")
+    if toggle.get_attribute("aria-expanded") != "true":
+        toggle.click()  # Details of the second account open: each item's step (D-032)
+    pg.wait_for_timeout(1200)
+    s.save(
+        pg,
+        "10-harvest-queue",
+        marks=[
+            ("#job-box section.job:nth-of-type(1) button:has-text('Stop')", 1, "top"),
+            ("#job-box section.job:nth-of-type(2) .job-toggle", 2, "left"),
+        ],
+        crop=["#job-box"],
+    )
     pg.wait_for_function("!document.querySelector('#job-box .pill.st-running')", timeout=120000)
     pg.context.close()
 

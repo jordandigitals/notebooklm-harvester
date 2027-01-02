@@ -40,7 +40,7 @@ PHONE = HERE / "real-phone"
 sys.path.insert(0, str(ROOT))
 from nlh import __version__ as APP_VERSION  # noqa: E402
 
-MANUAL_VERSION = "v8"
+MANUAL_VERSION = "v9"
 BUILT = date.today().strftime("%d %b %Y").lstrip("0")
 # Two editions from one source. "public" (the GitHub release) is built from this file alone. "full" is the
 # owner's copy: it also needs a private JSON file kept OUTSIDE this public repo (--private PATH, or the
@@ -664,14 +664,14 @@ def build():
     )
     S += pic(
         "10-harvest-queue",
-        "The harvest line while harvesting: the counts, (1) Stop, and Details open to show each item's step.",
-        max_h=2.2,
+        "Two accounts harvesting at once, one line each: (1) Stop, for that account only, and (2) Details, open here to show each item's step.",
+        max_h=3.2,
     )
     S += bullets(
         [
-            "One line shows what runs and the counts, with <b>Stop</b> (stops after the step in progress, leaving nothing half-saved), <b>Details</b> (each item and the time left), <b>Retry failed</b> and <b>Clear finished</b>. Details stays open or closed as you left it.",
+            "Each account has one line that shows what runs and the counts, with <b>Stop</b> (stops after the step in progress, leaving nothing half-saved), <b>Details</b> (each item and the time left), <b>Retry failed</b> and <b>Clear finished</b>. Details stays open or closed as you left it.",
             "Two accounts can harvest at the same time, each on its own line with its own Stop and Details; a third waits for a free place. Inside one account, harvests, notebook refreshes and folder scans run one after the other. If Google asks the app to slow down, downloads run one at a time until that round is done, and the page says so. <b>Sign in again</b> and <b>Check sign-in</b> do not wait for them: they run at once, in their own line above the harvest line.",
-            "The whole Library page scrolls. While a harvest runs, its line stays at the top under the sort and group bar; when it is done it scrolls away with the page.",
+            "The whole Library page scrolls. While anything runs, the lines stay at the top under the sort and group bar; when all is done they scroll away with the page.",
             'Harvesting twice never downloads twice. A name clash gets " (2)", never an overwrite.',
         ]
     )
@@ -1036,7 +1036,7 @@ def build():
             ],
             [
                 "Sessions expire",
-                "Chrome-copied sign-ins go stale within hours. How long an own-window sign-in lasts is <b>untested</b>.",
+                "Chrome-copied sign-ins go stale within hours. Sign-ins made in the app's own window last about 2 hours.",
             ],
             [
                 "Phone over HTTP",
@@ -1071,6 +1071,10 @@ def build():
             [
                 "Sign in while a harvest runs (two job lanes)",
                 "Done, Mac and Windows; checked in demo mode",
+            ],
+            [
+                "Harvest from two accounts at the same time (0.5.0)",
+                "Done; checked live on Windows with two accounts, 4 overviews together; on the Mac in demo mode",
             ],
             [
                 "Numbered file names and Notebook order",
