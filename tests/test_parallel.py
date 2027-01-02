@@ -458,6 +458,27 @@ def test_slow_down_is_shown_logged_once_and_over_after_the_round(two, caplog):
     assert job_a.view()["note"] == ""
 
 
+@needs_ffmpeg
+def test_a_sign_in_that_ends_fails_that_account_only(two, ledger, monkeypatch):
+    """A harvest whose sign-in has ended says so on its own line; the other account saves everything."""
+    monkeypatch.setattr(accounts, "uses_own_signin", lambda a: True)
+    good = adapter.download_overview
+
+    def dl(profile, ov, dest):
+        if profile == "p1":
+            raise AdapterError("Use Sign in again.", "needs_sign_in")
+        return good(profile, ov, dest)
+
+    monkeypatch.setattr(adapter, "download_overview", dl)
+    two.gates["p2"].release(4)
+    job_a, job_b = _harvest_both(two)
+    assert wait_for(lambda: job_a.state == "failed" and job_b.state == "done", 30)
+    assert job_a.message == "Saved 0, skipped 0, failed 4." and job_b.message.startswith("Saved 4,")
+    assert all("Sign in again" in i["step"] for i in job_a.items.values())
+    assert [ledger.account(a.id).last_status for a in two.accts] == ["needs_sign_in", "ok"]
+    assert sorted(r.artifact_id for r in ledger.harvests()) == ["B0", "B1", "B2", "B3"]
+
+
 def test_an_old_running_job_stays_in_the_page_state(two):
     release = threading.Event()
     old = two.worker.submit("harvest", "Long one", lambda job: release.wait(20), two.accts[0].id)
