@@ -327,6 +327,10 @@ def capture(s: Shots):
         ],
         crop=["#account-card"],
     )
+    # The account signed in through the app's own window: its card says when it was last checked (D-050).
+    pg.locator("#acct-list .acct", has_text="Travel").click()
+    pg.wait_for_selector("#account-card:has-text('Travel'):has-text('Checked')", timeout=60000)
+    s.save(pg, "03b-card-own-window", crop=["#account-card"])
     pg.context.close()
 
     # The picker is tall (remembered folders, browser, notice): a tall window keeps it whole.
@@ -664,7 +668,7 @@ def capture(s: Shots):
     s.save(
         pg,
         "34-phone-paired-list",
-        marks=[("#phone-devices button", 1, "left", 0)],
+        marks=[("#phone-devices button", 1, "top", 0)],
         crop=["#phone-devices", "#phone-card h3"],
     )
     pg.locator("#phone-home-help summary").click()

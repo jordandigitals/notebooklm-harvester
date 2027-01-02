@@ -40,7 +40,7 @@ PHONE = HERE / "real-phone"
 sys.path.insert(0, str(ROOT))
 from nlh import __version__ as APP_VERSION  # noqa: E402
 
-MANUAL_VERSION = "v9"
+MANUAL_VERSION = "v10"
 BUILT = date.today().strftime("%d %b %Y").lstrip("0")
 # Two editions from one source. "public" (the GitHub release) is built from this file alone. "full" is the
 # owner's copy: it also needs a private JSON file kept OUTSIDE this public repo (--private PATH, or the
@@ -571,6 +571,11 @@ def build():
         "Several accounts can save into the same folder. The picker then says which other account already uses it: files from both accounts are saved together, and existing files are never overwritten (a second file with the same name gets (2) added). Scan folder only ever picks up an account's own files, recognised by the tag inside each MP3, never by the name. A new account is never given a folder by itself: its card offers your recent folders as one-click choices.",
         "One folder for several accounts",
     )
+    S += pic(
+        "03b-card-own-window",
+        "An account signed in through the app's own window: the card says when the sign-in was last checked. One added from Chrome shows no time.",
+        max_h=1.8,
+    )
     S += wrong(
         "The account says <b>Sign in again</b>: press it and sign in; your saved MP3s are not affected. You can do this while a harvest runs: the sign-in shows in its own line above the harvest. For the account being harvested it waits until that harvest ends and says so; if that takes more than 5 minutes it stops by itself, so no Google window opens long after you pressed it (press Sign in again when you are ready). A sign-in made in the app's own window lasts about 2 hours, and its card says <b>Not kept fresh: this sign-in may end within about 2 hours</b>. When it has ended, the app finds out by itself while it is open and the card changes to <b>Sign in again</b>. "
         'Never sign in two accounts at the same moment. On Windows a very deep folder is refused with "This folder path is too long for Windows. Pick a shorter output folder."'
@@ -1079,6 +1084,10 @@ def build():
             [
                 "Numbered file names and Notebook order",
                 "Done, Mac and Windows; checked live on a real notebook of 12 overviews",
+            ],
+            [
+                "Finding out by itself that a sign-in has ended (0.5.1)",
+                "Done; checked live on Windows: one found on opening, two while the app stayed open; on the Mac in demo mode",
             ],
             [
                 "Background sign-in refresh",
