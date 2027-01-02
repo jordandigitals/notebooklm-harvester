@@ -34,9 +34,10 @@ def register(app, led: Ledger, worker, get_account, body, account_listing) -> No
             led,
             poll_s=float(os.environ.get("NLH_DEMO_POLL_S", "1")),
             pause_s=float(os.environ.get("NLH_DEMO_PAUSE_S", "2")),
+            hold=worker.hold,
         )
     else:
-        runner = StudioRunner(led)
+        runner = StudioRunner(led, hold=worker.hold)
     app.config["STUDIO_RUNNER"] = runner  # tests reach it here
 
     def notebook_in(account_id: int, notebook_id: str):

@@ -17,29 +17,29 @@ import { renderSettings, applyTheme, prefs } from "./settings.js";
 import { closeDrawer } from "./drawer.js";
 import { encode, decode, hasState } from "./urlstate.js";
 
-// Two job lanes (D-042): jobId follows the work lane (harvest, refresh, scan, Studio) in the queue
-// panel; sessionJobId follows a sign-in or session check in its own line, so starting a sign-in
+// Job lanes (D-042, D-049): jobs holds every work job going on (harvest, refresh, scan, Studio), one
+// line per account in the panel; sessionJobId follows a sign-in or session check in its own line, so starting a sign-in
 // during a harvest never hides the harvest or its Stop button.
-const app = { view: "library", jobId: null, sessionJobId: null, settings: null };
+const app = { view: "library", jobs: new Map(), sessionJobId: null, settings: null };
 const SESSION_KINDS = new Set(["add", "signin", "check"]);
 const isActive = (j) => j.state === "queued" || j.state === "running";
 
 // ------------------------------------------------------------ jobs
 
-/** Start a job (the promise of its POST) and follow it until it ends. */
-async function startJob(promise, opts = {}) {
+/** Start a job (the promise of its POST) and follow it until it ends. A harvest across accounts
+ * answers with one job per account. */
+async function startJob(promise) {
   try {
-    const job = await promise;
+    const answer = await promise;
+    if (answer.jobs) { followJobs(answer.jobs); return answer.jobs[0]; }
+    const job = answer;
     if (SESSION_KINDS.has(job.kind)) {
       app.sessionJobId = job.id;
       refreshChrome();
       pollSession();
       return job;
     }
-    if (app.jobId && opts.quiet) return job;
-    app.jobId = job.id;
-    refreshChrome();
-    poll();
+    followJobs([job]);
     return job;
   } catch (e) {
     toast(e.message, "bad");
@@ -81,29 +81,53 @@ function renderSessionJob(job) {
   box.replaceChildren(line);
 }
 
-async function poll() {
-  if (!app.jobId) return;
-  let job;
-  try { job = await api(`/api/jobs/${app.jobId}`); } catch (e) { app.jobId = null; return; }
-  renderJob(job);
-  if (job.state === "queued" || job.state === "running") { setTimeout(poll, 700); return; }
-  app.jobId = null;
-  notifyIfAway(job);
-  const kind = job.state === "done" ? "ok" : job.state === "cancelled" ? "warn" : "bad";
-  toast(job.message || `${job.title}: ${STATUS_TEXT[job.state] || job.state}`, kind, 7000);
-  if (job.kind === "add" && job.account_id) { lib.account = job.account_id; lib.scope = "account"; acctState.saveScope(); show($("add-panel"), false); }
-  await reload();
-  // Another job may have been queued meanwhile (Refresh all accounts).
-  const st = await api("/api/state");
-  const next = st.jobs.find((j) => isActive(j) && !SESSION_KINDS.has(j.kind));
-  if (next) { app.jobId = next.id; poll(); }
+/** Add work jobs to the ones followed, and look at them now. */
+function followJobs(jobs) {
+  for (const j of jobs) app.jobs.set(j.id, j);
+  refreshChrome();
+  poll();
 }
 
-function renderJob(job) {
-  renderQueue(job, {
-    onCancel: async (j) => { try { await api(`/api/jobs/${j.id}/cancel`, { method: "POST" }); poll(); } catch (e) { toast(e.message, "bad"); } },
-    onRetry: (j, failed) => startJob(retryItems(failed)),
-  });
+const polling = { timer: null, busy: false, again: false, misses: 0 };
+
+/** One loop for every work job: reads them all, redraws the panel, and says so when one ends. */
+async function poll() {
+  clearTimeout(polling.timer);
+  if (polling.busy) { polling.again = true; return; }
+  polling.busy = true;
+  const asked = new Set(app.jobs.keys());
+  let jobs = null;
+  try {
+    jobs = await api(`/api/jobs?ids=${[...asked].join(",")}`);
+    polling.misses = 0;
+  } catch (e) {
+    polling.misses += 1;
+    if (polling.misses > 5) app.jobs.clear(); // the app is gone: stop asking
+  }
+  let ended = [];
+  if (jobs) {
+    const before = app.jobs.size;
+    ended = jobs.filter((j) => !isActive(j) && app.jobs.has(j.id));
+    const active = new Map(jobs.filter(isActive).map((j) => [j.id, j]));
+    // A job started while this answer was on its way is not in it yet: keep it.
+    const late = [...app.jobs].filter(([id]) => !asked.has(id) && !active.has(id) && !ended.some((j) => j.id === id));
+    app.jobs = new Map([...active, ...late]);
+    renderQueue([...ended, ...app.jobs.values()], {
+      onCancel: async (j) => { try { await api(`/api/jobs/${j.id}/cancel`, { method: "POST" }); poll(); } catch (e) { toast(e.message, "bad"); } },
+      onRetry: (j, failed) => startJob(retryItems(failed)),
+    });
+    if (app.jobs.size !== before || ended.length) refreshChrome();
+  }
+  polling.busy = false;
+  if (app.jobs.size) polling.timer = setTimeout(poll, polling.again ? 0 : polling.misses ? 2000 : 700);
+  polling.again = false;
+  for (const job of ended) {
+    notifyIfAway(job);
+    const kind = job.state === "done" ? "ok" : job.state === "cancelled" ? "warn" : "bad";
+    const who = lib.accounts.get(job.account_id)?.label; // two can end together: say whose result it is
+    toast(job.message ? `${who ? `${who}: ` : ""}${job.message}` : `${job.title}: ${STATUS_TEXT[job.state] || job.state}`, kind, 7000);
+  }
+  if (ended.length) await reload(); // also picks up jobs started elsewhere meanwhile
 }
 
 function notifyIfAway(job) {
@@ -142,8 +166,8 @@ async function loadState() {
     n.append(button("I understand", { cls: "btn btn-sm", onClick: async () => { await api("/api/portable-ack", { method: "POST" }); n.remove(); } }));
     banners.append(n);
   }
-  const running = st.jobs.find((j) => isActive(j) && !SESSION_KINDS.has(j.kind));
-  if (running && !app.jobId) { app.jobId = running.id; poll(); }
+  const unseen = st.jobs.filter((j) => isActive(j) && !SESSION_KINDS.has(j.kind) && !app.jobs.has(j.id));
+  if (unseen.length) followJobs(unseen);
   const session = st.jobs.find((j) => isActive(j) && SESSION_KINDS.has(j.kind));
   if (session && !app.sessionJobId) { app.sessionJobId = session.id; pollSession(); }
   return st;
@@ -310,7 +334,8 @@ function onKey(e) {
 
 async function init() {
   acctState.startJob = startJob;
-  acctState.busy = () => app.jobId !== null; // a work-lane job is running
+  // Is a job of this account running or waiting (of this kind, if given)? Other accounts do not count (D-049).
+  acctState.busy = (id, kind) => [...app.jobs.values()].some((j) => j.account_id === id && (!kind || j.kind === kind));
   acctState.sessionBusy = () => app.sessionJobId !== null; // a sign-in or check is running (D-042)
   initLibrary();
   lib.onChange = () => syncUrl(false);

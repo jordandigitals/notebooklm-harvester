@@ -32,9 +32,9 @@ def held(started: threading.Event, release: threading.Event):
 
 
 def test_lane_of():
-    assert server.lane_of("signin") == server.lane_of("add") == server.lane_of("check") == "session"
+    assert server.lane_of("signin", 1) == server.lane_of("add") == server.lane_of("check", 2) == "session"
     for kind in ("harvest", "refresh", "scan", "studio-ask"):
-        assert server.lane_of(kind) == "work"
+        assert server.lane_of(kind, 1) == "work-1" and server.lane_of(kind, 2) == "work-2"
 
 
 def test_sign_in_for_another_account_runs_during_a_harvest():
@@ -51,17 +51,76 @@ def test_sign_in_for_another_account_runs_during_a_harvest():
     assert wait_for(lambda: harvest.state == "done" and signin.state == "done")
 
 
-def test_work_lane_still_runs_one_job_at_a_time():
+def test_one_account_still_runs_one_job_at_a_time_in_order():
+    w = server.Worker()
+    gates = [(threading.Event(), threading.Event()) for _ in range(3)]
+    for n, (started, release) in enumerate(gates):
+        w.submit("harvest" if n else "refresh", str(n), held(started, release), 1)
+    for n, (started, release) in enumerate(gates):
+        assert started.wait(2)
+        assert not any(later.is_set() for later, _r in gates[n + 1 :])
+        time.sleep(0.1)
+        assert not any(later.is_set() for later, _r in gates[n + 1 :])
+        release.set()
+
+
+def test_another_accounts_harvest_runs_during_a_refresh():
+    """What the owner met on 2027-01-02: a harvest waited for another account's list refresh (D-049)."""
     w = server.Worker()
     a_started, a_release = threading.Event(), threading.Event()
     b_started, b_release = threading.Event(), threading.Event()
-    w.submit("harvest", "A", held(a_started, a_release), 1)
-    w.submit("refresh", "B", held(b_started, b_release), 2)
+    w.submit("refresh", "Read A", held(a_started, a_release), 1)
     assert a_started.wait(2)
-    assert not b_started.wait(0.5)  # a second work job waits, even for another account
+    b = w.submit("harvest", "Harvest B", held(b_started, b_release), 2)
+    assert b_started.wait(1.0) and b.state == "running"
     a_release.set()
-    assert b_started.wait(2)
     b_release.set()
+
+
+def test_two_accounts_read_their_lists_at_once_and_the_third_waits_its_turn():
+    w = server.Worker()
+    gates = [(threading.Event(), threading.Event()) for _ in range(4)]
+    jobs = []
+    for n, (started, release) in enumerate(gates):
+        jobs.append(w.submit("refresh", str(n), held(started, release), n + 1))
+        if n < 2:
+            assert started.wait(2)
+        else:
+            assert wait_for(lambda: jobs[-1].message == server.READ_WAIT)
+    assert not gates[2][0].is_set() and not gates[3][0].is_set()
+    gates[1][1].set()
+    assert gates[2][0].wait(2) and not gates[3][0].wait(0.7)  # first come, first served
+    gates[0][1].set()
+    assert gates[3][0].wait(2)
+    gates[2][1].set()
+    gates[3][1].set()
+
+
+def test_a_held_lane_waits_for_the_job_and_then_blocks_the_next_and_a_sign_in():
+    """Studio's save takes its account's lane (D-049, condition E)."""
+    w = server.Worker()
+    started, release = threading.Event(), threading.Event()
+    w.submit("harvest", "Harvest A", held(started, release), 1)
+    assert started.wait(2)
+    inside, leave = threading.Event(), threading.Event()
+
+    def save():
+        with w.hold(1):
+            inside.set()
+            leave.wait(10)
+
+    threading.Thread(target=save, daemon=True).start()
+    assert not inside.wait(0.5)
+    release.set()
+    assert inside.wait(2)
+    nxt = w.submit("refresh", "Read A", lambda job: None, 1)
+    signin = w.submit("signin", "Sign in A", lambda job: None, 1)
+    other = w.submit("refresh", "Read B", lambda job: None, 2)
+    assert wait_for(lambda: other.state == "done")
+    assert wait_for(lambda: nxt.message == "Waiting a moment for a Studio save to finish")
+    assert wait_for(lambda: signin.message == "Waiting for the Studio save of this account to finish")
+    leave.set()
+    assert wait_for(lambda: nxt.state == "done" and signin.state == "done")
 
 
 def test_never_two_sign_ins_at_once():

@@ -69,7 +69,7 @@ def test_sign_ins_and_a_harvest_in_two_lanes(browser, server):
         server,
         "/api/harvest",
         {"items": [{"account_id": home, "artifact_id": r["artifact_id"]} for r in rows]},
-    )
+    )["jobs"][0]
     page.reload()
     page.wait_for_selector("body[data-ready='1']")
     page.wait_for_selector("section.job button:has-text('Stop')", timeout=15000)

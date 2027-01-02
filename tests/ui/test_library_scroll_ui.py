@@ -193,21 +193,28 @@ def test_running_harvest_line_is_pinned_compact_and_has_stop(browser, server):
 def test_details_opens_the_items_and_is_remembered(browser, server):
     page = open_lib(browser, server)
     start_harvest(page, rows=3)  # a small job: every New row took over 180 s on a slower Mac
-    page.locator("#job-box button:has-text('Clear finished')").wait_for(timeout=60000)
-    toggle = page.locator("#job-box .job-toggle")
-    details = page.locator("#job-details")
+    idle(server)
+    page.wait_for_function(  # one line per account of the picked rows, all finished
+        "() => { const l = [...document.querySelectorAll('#job-box section.job')];"
+        " return l.length && l.every((n) => n.textContent.includes('Clear finished')); }",
+        timeout=60000,
+    )
+    toggle = page.locator("#job-box .job-toggle").first
+    details = page.locator("#job-box .job-details").first
     was = toggle.get_attribute("aria-expanded") == "true"
     toggle.click()
     assert toggle.get_attribute("aria-expanded") == str(not was).lower()
     assert details.is_visible() is (not was)
     if not was:
-        assert page.locator("#job-details .job-items li").count() >= 1
+        assert page.locator("#job-box .job-items li").count() >= 1
     page.wait_for_timeout(300)
     assert server.api("/api/settings")["job_details_open"] is (not was)
     toggle.click()  # leave it as it was
     page.wait_for_timeout(300)
     assert server.api("/api/settings")["job_details_open"] is was
-    page.locator("#job-box button:has-text('Clear finished')").click()
+    for _ in range(page.locator("#job-box section.job").count()):
+        page.locator("#job-box button:has-text('Clear finished')").first.click()
+    assert page.locator("#job-box section.job").count() == 0
     page.context.close()
 
 

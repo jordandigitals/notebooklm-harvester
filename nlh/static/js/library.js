@@ -443,7 +443,7 @@ export async function harvestSelection(startJob) {
     const avg = saved.length ? saved.reduce((s, r) => s + r.size_bytes, 0) / saved.length : 0;
     const est = avg ? ` About ${size(avg * rows.length)} in total, based on files saved so far.` : "";
     const ok = await confirmDialog("Harvest these overviews?",
-      `${rows.length.toLocaleString()} overviews will be downloaded and converted one at a time.${est} You can cancel at any time.`,
+      `${rows.length.toLocaleString()} overviews will be downloaded and converted, one at a time per account and two at once at most.${est} You can cancel at any time.`,
       `Harvest ${rows.length.toLocaleString()}`);
     if (!ok) return;
   }

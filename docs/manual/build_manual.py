@@ -670,7 +670,7 @@ def build():
     S += bullets(
         [
             "One line shows what runs and the counts, with <b>Stop</b> (stops after the step in progress, leaving nothing half-saved), <b>Details</b> (each item and the time left), <b>Retry failed</b> and <b>Clear finished</b>. Details stays open or closed as you left it.",
-            "Harvests, notebook refreshes and folder scans run one at a time. <b>Sign in again</b> and <b>Check sign-in</b> do not wait for them: they run at once, in their own line above the harvest line.",
+            "Two accounts can harvest at the same time, each on its own line with its own Stop and Details; a third waits for a free place. Inside one account, harvests, notebook refreshes and folder scans run one after the other. If Google asks the app to slow down, downloads run one at a time until that round is done, and the page says so. <b>Sign in again</b> and <b>Check sign-in</b> do not wait for them: they run at once, in their own line above the harvest line.",
             "The whole Library page scrolls. While a harvest runs, its line stays at the top under the sort and group bar; when it is done it scrolls away with the page.",
             'Harvesting twice never downloads twice. A name clash gets " (2)", never an overwrite.',
         ]

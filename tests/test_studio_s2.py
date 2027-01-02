@@ -413,20 +413,20 @@ def test_sign_in_needed_while_following_stops_without_cancelling(ledger, setup, 
 
 
 @needs_ffmpeg
-def test_studio_save_holds_the_harvest_lock(ledger, setup, g, monkeypatch):
-    from nlh import harvest
+def test_studio_save_takes_a_download_place(ledger, setup, g, monkeypatch):
+    from nlh import harvest, places
 
     seen = []
     real = harvest.harvest_one
 
     def spy(*a, **k):
-        seen.append(harvest.WORK_LOCK.locked())
+        seen.append(list(places.PLACES.active.values()))
         return real(*a, **k)
 
     monkeypatch.setattr(harvest, "harvest_one", spy)
     queue(ledger, setup[0], ["One"])
     run(runner(ledger))
-    assert seen == [True]
+    assert seen == [[setup[0].id]] and not places.PLACES.active
 
 
 def test_sign_in_refusal_on_send_halts_and_keeps_the_rest_queued(ledger, setup, g):

@@ -571,7 +571,7 @@ body.has-player .actionbar { bottom: 132px; }
    Phones pin nothing (the toolbar wraps to two rows there). */
 @media (min-width: 768px) {
   .content > .toolbar { position: sticky; top: 0; z-index: 6; }
-  #job-box.is-pinned { position: sticky; top: var(--bar-h, 0px); z-index: 5; background: var(--bg); padding-bottom: var(--s2); }
+  #job-box.is-pinned { position: sticky; top: var(--bar-h, 0px); z-index: 5; background: var(--bg); padding-bottom: var(--s2); max-height: 60vh; overflow-y: auto; }
 }
 @media (min-width: 1024px) {
   .content > .actionbar { position: sticky; bottom: 0; z-index: 6; }
@@ -580,6 +580,13 @@ body.has-player .actionbar { bottom: 132px; }
 .job { gap: var(--s2); padding: var(--s2) var(--s4); grid-template-columns: minmax(0, 1fr); } /* never wider than its card */
 .job-head .job-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .job-sum { flex: 1 1 120px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.job-more { flex: none; white-space: nowrap; }
+.job-note { display: flex; align-items: center; gap: var(--s2); margin: var(--s3) var(--s4) 0; padding: var(--s2) var(--s4); border-radius: var(--r); background: var(--surface-2); font-size: 0.9rem; }
+.job-note .icon { flex: none; }
+.job-waiting { list-style: none; margin: 0; padding: var(--s2) 0 0; border-top: 1px solid var(--line); display: grid; gap: var(--s1); font-size: 0.85rem; }
+.job-waiting li { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.job-waiting .jt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-waiting .hint { flex: none; }
 .job-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-left: auto; }
 .job-details { display: grid; gap: var(--s2); }
 .job-details[hidden], .card-more[hidden] { display: none; }
@@ -598,7 +605,7 @@ body.has-player.has-selection .backtop { bottom: 220px; }
 }
 /* phones: the harvest line stacks (title and state, then the counts, then the buttons) */
 @media (max-width: 520px) {
-  .job-sum { flex-basis: 100%; }
+  .job-sum { flex-basis: 100%; white-space: normal; }
   .job-actions { flex: 1 0 100%; justify-content: flex-end; margin-left: 0; }
 }
 

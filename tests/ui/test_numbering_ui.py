@@ -83,7 +83,7 @@ def test_harvest_with_number_template_names_files_on_disk(server):
                 for t in want
             ]
         },
-    )
+    )["jobs"][0]
     for _ in range(120):
         state = server.api(f"/api/jobs/{job['id']}")["state"]
         if state not in ("queued", "running"):

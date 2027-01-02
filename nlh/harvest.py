@@ -16,15 +16,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from nlh import adapter, media, naming, paths
+from nlh import adapter, media, naming, paths, places
 from nlh.adapter import AdapterError, AudioOverview, NoAudioLink
 from nlh.ledger import Account, Ledger
 from nlh.log import get_logger
 
 log = get_logger()
 
-# One download at a time across every account (ARCH-RULES 7).
-WORK_LOCK = threading.Lock()
+# Choosing a free file name and creating its .part file happen together, one save at a time.
+_NAME_LOCK = threading.Lock()
+PART_NOTE = "part.txt"  # inside an item's work folder: which .part file it made (swept after a crash)
 
 # Waits before trying again when NotebookLM gives no download link for a finished overview: at most
 # three more tries, after the rest of the batch, never an endless loop (ARCH-RULES 6 and 7).
@@ -126,6 +127,57 @@ def _discard_part(part: Path) -> None:
         pass
     except OSError as exc:
         log.warning("could not remove %s: %s", part.name, type(exc).__name__)
+
+
+def _reserve(choose: Callable[[], Path], work: Path) -> tuple[Path, Path]:
+    """Pick a free name and create its .part file in one step, so no two saves ever share either.
+
+    choose returns the next free name (it counts existing .part files as taken). The exclusive
+    create makes the .part ours alone; if anything else took the name first, the next one is tried.
+    The .part is noted in the work folder, so a crash leaves nothing that blocks the name for good.
+    """
+    with _NAME_LOCK:
+        for _ in range(1000):
+            final = choose()
+            part = final.with_name(final.name + ".part")
+            note = work / PART_NOTE
+            try:
+                with open(part, "xb"):
+                    pass
+            except FileExistsError:
+                continue
+            try:
+                note.write_text(str(part), encoding="utf-8")
+            except OSError:
+                _discard_part(part)
+                raise
+            if final.exists():  # it was finished between choosing and creating
+                _discard_part(part)
+                continue
+            return final, part
+    raise FileExistsError("no free name")
+
+
+def sweep_leftovers() -> int:
+    """After a crash: remove this app's own unfinished .part files and work folders.
+
+    Called once at start, while the app holds its lock and before any job runs. Only a .part file
+    noted in one of the app's own work folders is touched, never another program's. Returns how
+    many .part files were removed.
+    """
+    removed = 0
+    for work in paths.temp_dir().glob("item-*"):
+        try:
+            part = Path((work / PART_NOTE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            part = None
+        if part is not None and part.name.endswith(".mp3.part") and part.is_file():
+            _discard_part(part)
+            if part.exists():
+                continue  # locked right now: keep the note, the next start tries again
+            removed += 1
+        shutil.rmtree(work, ignore_errors=True)
+    return removed
 
 
 def harvest_one(
@@ -250,20 +302,26 @@ def harvest_one(
         check_cancel()
         step("Saving", 0.97)
         if template and template != naming.DEFAULT_TEMPLATE:
-            final = naming.template_target(
-                out_dir,
-                template,
-                notebook=naming.folder_title(ov.notebook_title, ov.shared),
-                title=ov.title,
-                date=ov.created_at,
-                account=account.label,
-                number=number,
-            )
+
+            def choose():
+                return naming.template_target(
+                    out_dir,
+                    template,
+                    notebook=naming.folder_title(ov.notebook_title, ov.shared),
+                    title=ov.title,
+                    date=ov.created_at,
+                    account=account.label,
+                    number=number,
+                )
         else:
-            final = naming.unique_path(
-                naming.notebook_folder(out_dir, naming.folder_title(ov.notebook_title, ov.shared)), ov.title
-            )
-        part = final.with_name(final.name + ".part")
+
+            def choose():
+                return naming.unique_path(
+                    naming.notebook_folder(out_dir, naming.folder_title(ov.notebook_title, ov.shared)),
+                    ov.title,
+                )
+
+        final, part = _reserve(choose, work)
         shutil.copyfile(mp3, part)
         if media.sha256(part) != digest:
             raise media.MediaError("The saved copy does not match the converted file.")
@@ -337,14 +395,14 @@ def harvest_many(
     cancel: threading.Event | None = None,
     template: str | None = None,
 ) -> list[ItemResult]:
-    """Harvest several overviews one at a time, holding the global work lock.
+    """Harvest several overviews of one account, one at a time, each in a download place (D-049).
 
     Each saved, failed or cancelled item is logged in the attempts table. After a cancel,
     the remaining items are reported as cancelled without being started. on_done, when given,
     gets each item's result as soon as that item is finished (not only when all are).
 
     An overview NotebookLM gave no download link for is tried again after the others, following
-    NO_LINK_WAITS_S. It is reported and logged once, with its final result. The work lock is free
+    NO_LINK_WAITS_S. It is reported and logged once, with its final result. No place is held
     during the waits, and a cancel ends them at once.
     """
     results: dict[int, ItemResult] = {}
@@ -370,10 +428,10 @@ def harvest_many(
     todo = list(range(len(overviews)))
     for wait_s in (*NO_LINK_WAITS_S, None):
         again = []
-        with WORK_LOCK:
-            for i in todo:
-                ov = overviews[i]
-                if cancelled():
+        for i in todo:
+            ov = overviews[i]
+            with places.turn(account.id, ov.artifact_id, cancel, lambda msg, i=i: step(i, msg, 0.0)) as mine:
+                if not mine or cancelled():
                     msg = "Cancelled before it started."
                     finish(i, ItemResult(ov.artifact_id, ov.title, "cancelled", msg), started=False)
                     continue
@@ -454,7 +512,13 @@ def scan_folder(
         if row and row.file_present:
             result.already += 1
             continue
+        digest = media.sha256(path)
         with ledger.transaction() as c:
+            # Again, inside the write: a harvest may have saved it since (another account, same folder).
+            row = ledger.harvest(ov.artifact_id)
+            if row and row.file_present:
+                result.already += 1
+                continue
             ledger.record(
                 c,
                 account_id=account.id,
@@ -466,7 +530,7 @@ def scan_folder(
                 saved_path=str(path),
                 size_bytes=path.stat().st_size,
                 duration_s=info.duration,
-                sha256=media.sha256(path),
+                sha256=digest,
                 origin="relinked" if row else "scan",
             )
         if row:

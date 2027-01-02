@@ -6,7 +6,7 @@ import threading
 
 from conftest import needs_ffmpeg
 
-from nlh import harvest, media, naming, paths
+from nlh import harvest, media, naming, paths, places
 from nlh.adapter import AdapterError, AudioOverview
 
 
@@ -340,7 +340,7 @@ def test_missing_link_gives_up_after_the_last_wait(ledger, tmp_path, monkeypatch
     calls = []
 
     def dl(profile, ov, dest):
-        calls.append(harvest.WORK_LOCK.locked())
+        calls.append(len(places.PLACES.active) == 1)
         raise _no_link_error()
 
     (r,) = harvest.harvest_many(ledger, acct, [_ov("a1")], out, downloader=dl)
@@ -370,7 +370,7 @@ def test_cancel_ends_the_wait_with_the_lock_free(ledger, tmp_path, monkeypatch):
         """A cancel button pressed as soon as the wait starts."""
 
         def wait(self, timeout=None):
-            locked.append((timeout, harvest.WORK_LOCK.locked()))
+            locked.append((timeout, bool(places.PLACES.active)))
             self.set()
             return True
 

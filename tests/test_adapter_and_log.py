@@ -402,27 +402,6 @@ def test_signed_out_profile_gets_stale_message(home, monkeypatch):
     assert st.state == "needs_sign_in" and st.message == adapter.STALE_CHROME_MESSAGE
 
 
-def test_chrome_running_check_is_windows_only_and_hidden(monkeypatch):
-    seen = {}
-
-    def fake_run(cmd, **kw):
-        seen.update(kw, cmd=cmd)
-        return subprocess.CompletedProcess(cmd, 0, '"chrome.exe","1234","Console","1","90,000 K"\n', "")
-
-    monkeypatch.setattr(adapter.procs.subprocess, "run", fake_run)
-    monkeypatch.setattr(adapter.sys, "platform", "darwin")
-    assert adapter.chrome_running() is False and not seen
-    monkeypatch.setattr(adapter.sys, "platform", "win32")
-    assert adapter.chrome_running() is True
-    assert seen["creationflags"] & 0x08000000  # D-031: started hidden through nlh.procs
-    monkeypatch.setattr(
-        adapter.procs.subprocess,
-        "run",
-        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "INFO: No tasks", ""),
-    )
-    assert adapter.chrome_running() is False
-
-
 def test_emails_redacted_in_log():
     assert "example.com" not in redact("account Someone.Name@Example.com failed")
 

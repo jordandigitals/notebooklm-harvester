@@ -20,11 +20,12 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from nlh import adapter, harvest, naming, studio
+from nlh import adapter, harvest, naming, places, studio
 from nlh import settings as app_settings
 from nlh.ledger import Ledger, now
 from nlh.log import get_logger
@@ -63,8 +64,10 @@ class StudioRunner:
         poll_s: float = POLL_S,
         on_saved: Callable[[], None] | None = None,
         pause_s: float | None = None,
+        hold: Callable[[int], AbstractContextManager] | None = None,
     ):
         self.led = led
+        self.hold = hold or (lambda _account_id: nullcontext())  # the account's work lane (Worker.hold)
         self.clock = clock
         self.today = today
         self.poll_s = poll_s
@@ -354,8 +357,10 @@ class StudioRunner:
                 message="Made in NotebookLM, not saved: choose the account's folder, Refresh, then harvest.",
             )
             return
-        # The same lock every library harvest holds: a Studio save never runs beside one.
-        with harvest.WORK_LOCK:
+        # The account's lane, then a download place (D-049): a Studio save never runs beside a harvest
+        # of the same account, and counts as one of the downloads running at once.
+        slow_down = adapter.on_rate_limit(lambda: places.PLACES.rate_limited(acct.id))
+        with self.hold(acct.id), places.turn(acct.id, ov.artifact_id), slow_down:
             result = harvest.harvest_one(
                 self.led,
                 acct,

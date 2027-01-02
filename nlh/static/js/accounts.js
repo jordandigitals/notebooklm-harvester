@@ -59,9 +59,10 @@ export function renderAccountCard() {
     const head = el("div", "head");
     head.append(el("span", "name", "All accounts"), el("span", "hint", plural(lib.accounts.size, "account")));
     const refreshAll = button("Refresh all accounts", { cls: "btn btn-sm", iconName: "refresh" });
-    refreshAll.disabled = acctState.busy();
+    refreshAll.disabled = [...lib.accounts.keys()].every((id) => acctState.busy(id));
     refreshAll.addEventListener("click", async () => {
-      for (const a of lib.accounts.values()) await acctState.startJob(api(`/api/accounts/${a.id}/refresh`, { method: "POST" }), { quiet: true });
+      // An account at work gets its refresh after that; one already being read is not read twice.
+      for (const a of [...lib.accounts.values()]) if (!acctState.busy(a.id, "refresh")) await acctState.startJob(api(`/api/accounts/${a.id}/refresh`, { method: "POST" }));
     });
     head.append(refreshAll);
     card.append(head);
@@ -92,7 +93,7 @@ export function renderAccountCard() {
   // More opens the rest (email, Check sign-in, full folder, Choose folder, Open, Scan folder).
   // Without a folder the card stays open: harvesting needs one, so that step is never hidden.
   const card = el("div", "account-card");
-  const busy = acctState.busy();
+  const busy = acctState.busy(a.id); // only this account's own work counts (D-049)
   const sessionBusy = acctState.sessionBusy();
   const needsFolder = !a.output_dir;
   const head = el("div", "head");
@@ -231,7 +232,7 @@ export async function continueWithGoogle() {
   try {
     job = await api("/api/accounts/signin", { method: "POST", body: { label: $("signin-label").value } });
   } catch (e) { msg.textContent = e.message; return; }
-  acctState.startJob(Promise.resolve(job), { add: true });
+  acctState.startJob(Promise.resolve(job));
 }
 
 /** "above" or "below": where the own sign-in block sits relative to the Chrome block right now. */
@@ -265,7 +266,7 @@ export async function loadChromeProfiles() {
       const b = button(p.added ? "Added" : "Add", { cls: "btn btn-sm" });
       b.disabled = p.added || acctState.sessionBusy();
       if (!p.added) b.setAttribute("aria-label", `Add ${p.email}`);
-      b.addEventListener("click", () => acctState.startJob(api("/api/accounts/chrome", { method: "POST", body: { folder: p.folder } }), { add: true }));
+      b.addEventListener("click", () => acctState.startJob(api("/api/accounts/chrome", { method: "POST", body: { folder: p.folder } })));
       row.append(who, b);
       list.append(row);
     }

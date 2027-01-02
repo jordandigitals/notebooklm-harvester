@@ -326,7 +326,6 @@ def test_chrome_list_empty_and_no_chrome(client, chrome_route, monkeypatch):
 def test_pick_runs_the_copy(client, chrome_route, ledger, monkeypatch):
     calls = []
     monkeypatch.setattr(adapter, "list_chrome_profiles", lambda *a: PROFILES)
-    monkeypatch.setattr(adapter, "chrome_running", lambda: False)
 
     def login_from_chrome(name, folder, email, verify=True):
         calls.append((folder, email))

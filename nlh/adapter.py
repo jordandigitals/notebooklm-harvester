@@ -26,6 +26,8 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -196,13 +198,38 @@ def _is_rate_limit(exc: Exception) -> bool:
     return "rate limit" in text or "too many requests" in text or "429" in text
 
 
+# Called when Google answers a call with a rate limit (D-049). Set per call with on_rate_limit(); a context
+# variable, so two accounts working at the same time each report to their own listener.
+_rate_limit_listener: ContextVar[Callable[[], None] | None] = ContextVar("nlh_rate_limit", default=None)
+
+
+@contextmanager
+def on_rate_limit(listener: Callable[[], None]):
+    """While this is open, listener is called each time a call made here meets a rate limit."""
+    token = _rate_limit_listener.set(listener)
+    try:
+        yield
+    finally:
+        _rate_limit_listener.reset(token)
+
+
+def tell_rate_limit() -> None:
+    """Tell whoever listens that Google asked to slow down."""
+    listener = _rate_limit_listener.get()
+    if listener is not None:
+        listener()
+
+
 async def _with_backoff(make_call: Callable, sleep=asyncio.sleep):
     """Run an async call, backing off exponentially on rate limits (ARCH-RULES 7)."""
     for attempt, delay in enumerate((*BACKOFF_S, None)):
         try:
             return await make_call()
         except Exception as exc:
-            if delay is None or not _is_rate_limit(exc):
+            limited = _is_rate_limit(exc)
+            if limited:
+                tell_rate_limit()
+            if delay is None or not limited:
                 raise
             log.info("rate limited, retry %d after %ss", attempt + 1, delay)
             await sleep(delay)
@@ -853,10 +880,6 @@ STALE_CHROME_MESSAGE = (
     "The sign-in copied from that Chrome profile is signed out or has expired. Open Chrome in that "
     "profile, open notebooklm.google.com and sign in again, quit Chrome, then try again."
 )
-CHROME_OPEN_MESSAGE = (
-    "Chrome is open, so its sign-in cannot be read. Quit Chrome completely "
-    "(also its icon near the clock), then try again."
-)
 
 
 NO_CHROME_ROUTE_MESSAGE = (
@@ -871,26 +894,6 @@ def chrome_route_available() -> bool:
     leaves it out and signs in through the app's own window only.
     """
     return not paths.is_windows()
-
-
-def chrome_running() -> bool:
-    """True if Google Chrome is running on Windows, where it locks its sign-in data (D-030).
-
-    Only process names are looked at. The check starts hidden (D-031: no console window).
-    Other systems do not lock the data, so they always answer False.
-    """
-    if sys.platform != "win32":
-        return False
-    try:
-        out = procs.run(
-            ["tasklist", "/FI", "IMAGENAME eq chrome.exe", "/FO", "CSV", "/NH"],
-            capture_output=True,
-            text=True,
-            timeout=15,
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
-        return False  # unknown: let the copy try and report what it finds
-    return "chrome.exe" in out.lower()
 
 
 def login_from_chrome(

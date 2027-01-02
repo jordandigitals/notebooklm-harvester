@@ -257,6 +257,25 @@ def test_close_during_a_harvest_yes_finishes_the_file_then_closes():
     assert nw._on_closing() is True
 
 
+def test_close_with_two_accounts_harvesting_waits_for_both():
+    """D-049: one question, both stop after their current file, and the window waits for the last one."""
+    a, b = _Job("harvest"), _Job("harvest")
+    asked = []
+    nw = _nw(_Worker(a, b))
+    nw._ask_quit = lambda: asked.append(1) or True
+    assert nw._on_closing() is False
+    assert a.cancel.is_set() and b.cancel.is_set() and asked == [1]
+    a.state = "cancelled"
+    time.sleep(0.6)
+    assert not nw.window.destroyed  # the other account is still finishing its file
+    b.state = "cancelled"
+    for _ in range(30):
+        if nw.window.destroyed:
+            break
+        time.sleep(0.1)
+    assert nw.window.destroyed
+
+
 def test_page_quit_closes_the_window_without_asking():
     """The page's Quit (window mode): the server already refused it if a job runs, so no question."""
     nw = _nw(_Worker(), ask=False)

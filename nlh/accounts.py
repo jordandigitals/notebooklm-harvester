@@ -21,6 +21,7 @@ from nlh.log import get_logger
 log = get_logger()
 
 SIGNIN_LOCK = threading.Lock()
+RENEW_WAIT_S = 120.0  # how long an automatic Chrome re-read waits for another sign-in to finish (D-049)
 
 
 class AccountError(Exception):
@@ -36,9 +37,9 @@ def _profile_name(ledger: Ledger, email: str | None) -> str:
     return name
 
 
-def _signin(fn, *args) -> SessionStatus:
-    """Run one sign-in, refusing if another is already running."""
-    if not SIGNIN_LOCK.acquire(blocking=False):
+def _signin(fn, *args, wait_s: float = 0) -> SessionStatus:
+    """Run one sign-in, never two at once. Refuses if another runs, or waits up to wait_s for it."""
+    if not (SIGNIN_LOCK.acquire(timeout=wait_s) if wait_s else SIGNIN_LOCK.acquire(blocking=False)):
         raise AccountError("Another sign-in is already running. Finish it first.")
     try:
         return fn(*args)
@@ -101,8 +102,6 @@ def add_from_chrome(ledger: Ledger, folder: str) -> tuple[Account, SessionStatus
     if not match:
         raise AccountError("That Chrome profile was not found on this computer.")
     prof = match[0]
-    if adapter.chrome_running():
-        raise AccountError(adapter.CHROME_OPEN_MESSAGE)  # Windows locks the data while Chrome runs
     existing = [a for a in ledger.accounts() if (a.email or "").lower() == prof.email.lower()]
     if existing:
         raise AccountError(f"{prof.email} is already added as '{existing[0].label}'.")
@@ -242,7 +241,17 @@ def with_session(ledger: Ledger, acct: Account, fn):
             ledger.update_account(acct.id, last_status="needs_sign_in", last_checked=now())
             raise
         log.info("session for %s stale, re-reading Chrome %s once", acct.profile_name, acct.chrome_profile)
-        status = _signin(adapter.login_from_chrome, acct.profile_name, acct.chrome_profile, acct.email, False)
+        try:  # two accounts can go stale together (D-049): this one waits its turn, still one try
+            status = _signin(
+                adapter.login_from_chrome,
+                acct.profile_name,
+                acct.chrome_profile,
+                acct.email,
+                False,
+                wait_s=RENEW_WAIT_S,
+            )
+        except AccountError as busy:
+            raise AdapterError(str(busy)) from None
         if not status.ok:
             ledger.update_account(acct.id, last_status="needs_sign_in", last_checked=now())
             raise AdapterError(status.message, "needs_sign_in") from None

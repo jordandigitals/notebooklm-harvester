@@ -27,17 +27,11 @@ needs_ffmpeg = pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg and ffprobe req
 
 
 @pytest.fixture(autouse=True)
-def _chrome_not_running(request, monkeypatch):
-    """Tests never depend on whether Chrome happens to be open on the machine running them.
+def _normal_limit():
+    """The download places are shared by the whole process: no test inherits another's slow-down (D-049)."""
+    from nlh import places
 
-    On a Windows PC with Chrome open, the real check (D-030) would refuse every Chrome add.
-    Tests that need "Chrome is open" set it themselves; the test of the check itself runs it for real.
-    """
-    if request.node.name.startswith("test_chrome_running_check"):
-        return
-    from nlh import adapter
-
-    monkeypatch.setattr(adapter, "chrome_running", lambda: False)
+    places.PLACES.new_round()
 
 
 @pytest.fixture

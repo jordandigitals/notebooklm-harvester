@@ -12,11 +12,13 @@ same data independently of the page.
 
 from __future__ import annotations
 
+import itertools
 import os
 import random
 import shutil
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -243,6 +245,8 @@ def seed(ledger, rows: list[DemoRow] | None = None) -> None:
         home / "demo-output" / "Home",
         home / "unplugged-drive" / "Travel",
     ]
+    if os.environ.get("NLH_DEMO_TRAVEL_IN") == "1":  # tests: three accounts that can all harvest (D-049)
+        outputs[2].mkdir(parents=True, exist_ok=True)
     outputs[0].mkdir(parents=True, exist_ok=True)
     outputs[1].mkdir(parents=True, exist_ok=True)
     sample = home / "demo-sample.mp3"
@@ -352,9 +356,11 @@ def install_fake_adapter() -> None:
     from nlh.ledger import Ledger
 
     tone_cache = {}
+    downloads = itertools.count(1)
 
     def list_library(profile_name, on_progress=None):
         led = Ledger()
+        time.sleep(float(os.environ.get("NLH_DEMO_LIST_S", "0")))  # tests: a list refresh that takes a while
         acct = led.account_by_profile(profile_name)
         saved = led.load_listing(acct.id) if acct else None
         led.close()
@@ -370,9 +376,9 @@ def install_fake_adapter() -> None:
             raise adapter.NoAudioLink()
         delay = float(os.environ.get("NLH_DEMO_DOWNLOAD_S", "0"))  # tests: a slow download (quit mid-file)
         if delay:
-            import time as _t
-
-            _t.sleep(delay)
+            time.sleep(delay)
+        if next(downloads) == int(os.environ.get("NLH_DEMO_RATE_LIMIT_AT", "0")):
+            adapter.tell_rate_limit()  # tests: Google asks this download to slow down; the retry works
         if "src" not in tone_cache:
             src = paths.app_home() / "demo-download.m4a"
             _tone(src, 4.0)

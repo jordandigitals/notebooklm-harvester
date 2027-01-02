@@ -76,7 +76,7 @@ def test_harvest_exactly_the_selection(lib, sample_m4a, monkeypatch):
 
     monkeypatch.setattr(adapter, "download_overview", fake)
     picked = [{"account_id": a1.id, "artifact_id": a} for a in ("a2", "a3")]
-    job = c.post("/api/harvest", json={"items": picked}, headers=H).get_json()
+    (job,) = c.post("/api/harvest", json={"items": picked}, headers=H).get_json()["jobs"]
     j = _wait(c, job["id"])
     assert j["state"] == "done" and j["message"].startswith("Saved 2")
     saved = sorted(p.name for p in out.rglob("*.mp3"))
@@ -102,7 +102,7 @@ def test_cancel_leaves_no_part_and_no_row(lib, sample_m4a, monkeypatch):
 
     monkeypatch.setattr(adapter, "download_overview", slow)
     picked = [{"account_id": a1.id, "artifact_id": a} for a in ("a1", "a2", "a3")]
-    job = c.post("/api/harvest", json={"items": picked}, headers=H).get_json()
+    (job,) = c.post("/api/harvest", json={"items": picked}, headers=H).get_json()["jobs"]
     time.sleep(0.5)
     c.post(f"/api/jobs/{job['id']}/cancel", headers=H)
     release.set()

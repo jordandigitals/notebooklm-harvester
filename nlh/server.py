@@ -1,7 +1,7 @@
 """Local web page (D-015, D-016): Flask on 127.0.0.1 with a per-launch token (R8).
 
-All slow work (listing, harvesting, sign-ins) runs on one background worker, one
-job at a time, so there is never more than one download or sign-in in flight.
+All slow work (listing, harvesting, sign-ins) runs in background lanes (Worker): one job at a time
+per account, never two sign-ins at once, and at most two downloads across accounts (nlh.places, D-049).
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ import threading
 import time
 import uuid
 import webbrowser
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -38,6 +39,7 @@ from nlh import (
     naming,
     paths,
     phone,
+    places,
     procs,
     studio_routes,
 )
@@ -191,6 +193,14 @@ class Job:
             "total": self.total,
             "current": self.current,
             "cancelling": self.cancel.is_set() and self.state in ("queued", "running"),
+            # No download place yet: the words for the line, "" while it is working (D-049).
+            "waiting": step
+            if (step := (self.items.get(self.current) or {}).get("step")) in places.WAITS
+            else "",
+            # A plain line for the panel while Google has asked for one download at a time (D-049).
+            "note": places.SLOW_NOTE
+            if self.kind == "harvest" and self.state == "running" and places.PLACES.slowed
+            else "",
             "result": self.result,
             "elapsed_s": round((self.finished_at or time.time()) - self.started_at, 1)
             if self.started_at
@@ -218,6 +228,8 @@ class TryLimit:
 
 
 SESSION_KINDS = frozenset({"add", "signin", "check"})  # the session lane (D-042); everything else is work
+READERS = 2  # accounts whose notebook lists are read at once (D-049)
+READ_WAIT = "Waiting for another account's list refresh to finish"
 SIGNIN_WAIT_S = 300.0  # a sign-in kept waiting longer than this cancels itself (D-042, condition B)
 SIGNIN_GAVE_UP = "This sign-in waited too long and was not started. Press Sign in again when you are ready."
 _WAIT_NAMES = {
@@ -229,34 +241,35 @@ _WAIT_NAMES = {
     "add": "sign-in",
     "check": "session check",
     "keepalive": "sign-in refresh",
+    "studio-save": "Studio save",
 }
 
 
-def lane_of(kind: str) -> str:
-    """Which lane a job kind runs in: "session" (sign-ins and checks) or "work" (the rest)."""
-    return "session" if kind in SESSION_KINDS else "work"
+def lane_of(kind: str, account_id: int | None = None) -> str:
+    """Which lane a job runs in: "session" (sign-ins and checks), or the work lane of its account."""
+    return "session" if kind in SESSION_KINDS else f"work-{account_id or 0}"
 
 
 class Worker:
-    """Background jobs in two lanes, each one job at a time (D-042).
+    """Background jobs in lanes, each lane one job at a time (D-042, D-049).
 
-    The work lane runs harvests, list refreshes, folder scans and Studio requests: one download at
-    a time, as before (ARCH-RULES 7). The session lane runs sign-ins and session checks, so a sign-in
-    never waits behind another account's harvest; still never two sign-ins at once. A job and a
-    sign-in for the same account never overlap, in either direction: the later one waits and says
-    so. A sign-in that waited longer than SIGNIN_WAIT_S cancels itself instead of opening a window
-    nobody is waiting at.
+    Every account has its own work lane for harvests, list refreshes, folder scans and Studio
+    requests: jobs of one account run in order, jobs of different accounts run side by side. How many
+    download at once is not decided here but by nlh.places. The session lane runs sign-ins and
+    session checks: never two sign-ins at once. A job and a sign-in for the same account never
+    overlap, in either direction: the later one waits and says so. A sign-in that waited longer than
+    SIGNIN_WAIT_S cancels itself instead of opening a window nobody is waiting at. At most READERS
+    accounts read their notebook lists at once.
     """
 
     def __init__(self, signin_wait_s: float | None = None):
         self.jobs: dict[str, Job] = {}
         self.order: list[str] = []
-        self.queues: dict[str, queue.Queue] = {"work": queue.Queue(), "session": queue.Queue()}
+        self.queues: dict[str, queue.Queue] = {}  # lane -> its jobs; a lane starts with its first job
         self.running: dict[str, Job] = {}  # lane -> its running job
+        self.read_line: list[str] = []  # refreshes waiting for a turn to read, first come first
         self.cond = threading.Condition()
         self.signin_wait_s = SIGNIN_WAIT_S if signin_wait_s is None else signin_wait_s
-        for lane in self.queues:
-            threading.Thread(target=self._loop, args=(lane,), daemon=True, name=f"nlh-{lane}").start()
 
     def submit(self, kind: str, title: str, fn, account_id: int | None = None, accounts=None) -> Job:
         """Queue a job; fn receives the Job to report progress. accounts: every account it works on
@@ -264,48 +277,83 @@ class Worker:
         job = Job(uuid.uuid4().hex[:12], kind, account_id, title)
         ids = accounts if accounts is not None else ([account_id] if account_id is not None else [])
         job.accounts = frozenset(ids)
-        self.jobs[job.id] = job
-        self.order.append(job.id)
-        self.queues[lane_of(kind)].put((job, fn))
+        lane = lane_of(kind, account_id)
+        with self.cond:
+            self.jobs[job.id] = job
+            self.order.append(job.id)
+            if lane not in self.queues:
+                self.queues[lane] = queue.Queue()
+                threading.Thread(target=self._loop, args=(lane,), daemon=True, name=f"nlh-{lane}").start()
+            self.queues[lane].put((job, fn))
         return job
 
+    def active(self, kind: str | None = None) -> list[Job]:
+        """Jobs queued or running in any lane, oldest first (only this kind, if given)."""
+        jobs = [self.jobs[j] for j in list(self.order)]
+        return [j for j in jobs if j.state in ("queued", "running") and kind in (None, j.kind)]
+
     def busy(self) -> bool:
-        """True while any job is queued or running, in either lane."""
-        return any(self.jobs[j].state in ("queued", "running") for j in self.order)
+        """True while any job is queued or running, in any lane."""
+        return bool(self.active())
 
     def _blocker(self, job: Job, lane: str) -> Job | None:
-        """The other lane's running job when it works on one of this job's accounts."""
-        other = self.running.get("session" if lane == "work" else "work")
-        return other if other is not None and job.accounts & other.accounts else None
+        """A running job on the other side (session or work) that uses one of this job's accounts."""
+        for other_lane, other in self.running.items():
+            if (other_lane == "session") != (lane == "session") and job.accounts & other.accounts:
+                return other
+        return None
+
+    def _must_wait_to_read(self, job: Job) -> bool:
+        """A refresh waits while READERS others read, or while others were waiting before it."""
+        if job.kind != "refresh":
+            return False
+        if job.id not in self.read_line:
+            self.read_line.append(job.id)
+        reading = sum(j.kind == "refresh" for j in self.running.values())
+        return self.read_line.index(job.id) >= READERS - reading
 
     def _start(self, job: Job, lane: str) -> bool:
         """Wait for the same-account guard, then mark the job running. False: it will not run."""
         waited = None
         with self.cond:
-            while True:
-                if job.cancel.is_set():
-                    job.state, job.message = "cancelled", "Cancelled before it started."
-                    return False
-                if self.running.get(lane) is not None:  # a keepalive poke holds the lane for a moment (D-043)
-                    job.message = "Waiting a moment for a sign-in refresh to finish"
+            try:
+                while True:
+                    if job.cancel.is_set():
+                        job.state, job.message = "cancelled", "Cancelled before it started."
+                        job.finished_at = time.time()
+                        return False
+                    holder = self.running.get(lane)
+                    if holder is not None:  # a sign-in refresh (D-043) or a Studio save holds the lane
+                        job.message = (
+                            f"Waiting a moment for a {_WAIT_NAMES.get(holder.kind, holder.kind)} to finish"
+                        )
+                        self.cond.wait(0.5)
+                        continue
+                    other = self._blocker(job, lane)
+                    if other is not None and job.id in self.read_line:
+                        self.read_line.remove(job.id)  # waiting for its own sign-in: let others read
+                    if other is None:
+                        if self._must_wait_to_read(job):
+                            job.message = READ_WAIT
+                            self.cond.wait(0.5)
+                            continue
+                        self.running[lane] = job
+                        job.state, job.message = "running", ""
+                        job.started_at = time.time()
+                        return True
+                    if waited is None:
+                        waited = time.monotonic()
+                    job.message = (
+                        f"Waiting for the {_WAIT_NAMES.get(other.kind, other.kind)} of this account to finish"
+                    )
+                    if job.kind == "signin" and time.monotonic() - waited > self.signin_wait_s:
+                        job.state, job.message = "cancelled", SIGNIN_GAVE_UP
+                        job.finished_at = time.time()
+                        return False
                     self.cond.wait(0.5)
-                    continue
-                other = self._blocker(job, lane)
-                if other is None:
-                    self.running[lane] = job
-                    job.state, job.message = "running", ""
-                    job.started_at = time.time()
-                    return True
-                if waited is None:
-                    waited = time.monotonic()
-                job.message = (
-                    f"Waiting for the {_WAIT_NAMES.get(other.kind, other.kind)} of this account to finish"
-                )
-                if job.kind == "signin" and time.monotonic() - waited > self.signin_wait_s:
-                    job.state, job.message = "cancelled", SIGNIN_GAVE_UP
-                    job.finished_at = time.time()
-                    return False
-                self.cond.wait(0.5)
+            finally:
+                if job.id in self.read_line:
+                    self.read_line.remove(job.id)
 
     def _done(self, lane: str) -> None:
         with self.cond:
@@ -316,17 +364,15 @@ class Worker:
         """Run fn in the session lane without making it a visible job (the keepalive, D-043).
 
         Returns fn's result, or None without running it when the session lane is busy (a sign-in or
-        check runs) or the work lane runs a job for one of these accounts: the caller tries again later
-        rather than waiting. It is not a job: the page does not show it and Quit is not refused by it.
+        check runs) or a job for one of these accounts runs: the caller tries again later rather than
+        waiting. It is not a job: the page does not show it and Quit is not refused by it.
         """
         hidden = Job("hidden-" + uuid.uuid4().hex[:8], kind, None, kind)
         hidden.accounts = frozenset(accounts)
         with self.cond:
             if self.running.get("session") is not None or self._blocker(hidden, "session") is not None:
                 return None
-            if any(
-                self.jobs[j].state == "queued" and lane_of(self.jobs[j].kind) == "session" for j in self.order
-            ):
+            if any(j.kind in SESSION_KINDS and j.state == "queued" for j in self.active()):
                 return None  # a sign-in is about to start: let it go first
             self.running["session"] = hidden
         try:
@@ -334,10 +380,26 @@ class Worker:
         finally:
             self._done("session")
 
+    @contextmanager
+    def hold(self, account_id: int, kind: str = "studio-save"):
+        """Hold an account's work lane for a moment, waiting for its running job first (a Studio save)."""
+        hidden = Job("hidden-" + uuid.uuid4().hex[:8], kind, account_id, kind)
+        hidden.accounts = frozenset([account_id])
+        lane = lane_of(kind, account_id)
+        with self.cond:
+            while self.running.get(lane) is not None or self._blocker(hidden, lane) is not None:
+                self.cond.wait(0.5)
+            self.running[lane] = hidden
+        try:
+            yield
+        finally:
+            self._done(lane)
+
     def _loop(self, lane: str):
         while True:
             job, fn = self.queues[lane].get()
             if not self._start(job, lane):
+                self._end_round()
                 continue
             try:
                 fn(job)
@@ -351,6 +413,13 @@ class Worker:
             finally:
                 job.finished_at = time.time()
                 self._done(lane)
+                self._end_round()
+
+    def _end_round(self) -> None:
+        """Once no harvest runs or waits, a slow-down asked for by Google is over (D-049)."""
+        with self.cond:
+            if not self.active("harvest"):
+                places.PLACES.new_round()
 
 
 # ---------------------------------------------------------------- app
@@ -559,7 +628,9 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
 
     @app.get("/api/state")
     def state():
-        current = [worker.jobs[j].view() for j in worker.order[-20:]]
+        # The last 20 jobs, and every job still queued or running however long ago it started.
+        recent = set(worker.order[-20:]) | {j.id for j in worker.active()}
+        current = [worker.jobs[j].view() for j in list(worker.order) if j in recent]
         portable = paths.portable_home() is not None and not os.environ.get("NLH_HOME")
         try:
             notebook_base = adapter.notebooklm_url()
@@ -630,6 +701,13 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
         """Remember that the user read the portable-mode warning."""
         (paths.app_home() / ".portable-ack").write_text("read\n", encoding="utf-8")
         return jsonify(ok=True)
+
+    @app.get("/api/jobs")
+    def active_jobs():
+        """Every work job queued or running, plus the finished ones the page names (?ids=a,b)."""
+        asked = set((request.args.get("ids") or "").split(","))
+        wanted = asked | {j.id for j in worker.active() if j.kind not in SESSION_KINDS}
+        return jsonify([worker.jobs[j].view() for j in list(worker.order) if j in wanted])
 
     @app.get("/api/jobs/<job_id>")
     def job(job_id):
@@ -770,9 +848,10 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
         acct = get_account(account_id)
 
         def run(job):
-            fresh = accounts.with_session(
-                led, acct, lambda: adapter.list_library(acct.profile_name, job.lines.append)
-            )
+            with adapter.on_rate_limit(lambda: places.PLACES.rate_limited(acct.id)):
+                fresh = accounts.with_session(
+                    led, acct, lambda: adapter.list_library(acct.profile_name, job.lines.append)
+                )
             library[acct.id] = fresh
             cached_at.pop(acct.id, None)
             led.save_listing(acct.id, _dump_listing(fresh))
@@ -837,10 +916,10 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
             chosen = [ov for ov in all_ovs if ov.artifact_id in wanted | redo]
         if not chosen:
             return jsonify(error="Nothing to harvest."), 400
-        job, err = start_harvest([(account_id, ov.artifact_id) for ov in chosen], redo)
-        if err:
+        jobs, err = start_harvest([(account_id, ov.artifact_id) for ov in chosen], redo)
+        if not jobs:
             return jsonify(error=err), 400
-        return jsonify(job.view())
+        return jsonify(jobs[0].view())
 
     @app.post("/api/accounts/<int:account_id>/scan")
     def scan(account_id):
@@ -935,11 +1014,15 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
             rows=rows,
         )
 
-    def start_harvest(items: list[tuple[int, str]], redo: set[str]):
-        """One job that harvests the given (account id, artifact id) pairs, account by account."""
+    def start_harvest(items: list[tuple[int, str]], redo: set[str]) -> tuple[list[Job], str]:
+        """Start one job per account for the given (account id, artifact id) pairs (D-049).
+
+        Returns the jobs, and in plain words what was not started ("" when everything was). With no
+        job at all, the words say why.
+        """
         by_account: dict[int, list] = {}
         problems = []
-        skipped_count = [0]
+        skipped_count = 0
         for account_id, artifact_id in items:
             acct = led.account(account_id)
             if not acct or not ensure_listing(account_id):
@@ -947,95 +1030,93 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
                 continue
             if not acct.output_dir or not Path(acct.output_dir).is_dir():
                 problems.append(f"{acct.label} has no reachable output folder")
-                skipped_count[0] += 1
+                skipped_count += 1
                 continue
             ov = next(
                 (o for _nb, ovs in library[account_id] for o in ovs if o.artifact_id == artifact_id), None
             )
             if ov:
                 by_account.setdefault(account_id, []).append(ov)
-        chosen = [ov for ovs in by_account.values() for ov in ovs]
-        if not chosen:
-            msg = "Nothing to harvest." + (f" ({'; '.join(sorted(set(problems)))})" if problems else "")
-            return None, msg
+        why = "; ".join(sorted(set(problems)))
+        if not by_account:
+            return [], "Nothing to harvest." + (f" ({why})" if why else "")
+        left_out = f"Not started: {skipped_count} ({why})." if skipped_count else ""
+        jobs = [
+            # The note about what was left out goes with the first job's result, once.
+            start_account_harvest(led.account(account_id), ovs, redo, left_out if n == 0 else "")
+            for n, (account_id, ovs) in enumerate(by_account.items())
+        ]
+        return jobs, left_out
+
+    def start_account_harvest(acct, ovs: list, redo: set[str], left_out: str) -> Job:
+        """Queue one account's harvest in that account's lane."""
 
         def run(job):
-            for account_id, ovs in by_account.items():
-                for ov in ovs:
-                    job.items[ov.artifact_id] = {
-                        "title": ov.title,
-                        "step": "Waiting",
-                        "outcome": None,
-                        "pct": 0.0,
-                        "account_id": account_id,
-                        "redo": ov.artifact_id in redo,
-                    }
-            template = app_settings.load().get("naming_template")
-            job.total = len(chosen)
-            done_before = 0
-            all_results = []
-            for account_id, ovs in by_account.items():
-                acct = led.account(account_id)
+            job.total = len(ovs)
+            job.items = {
+                ov.artifact_id: {
+                    "title": ov.title,
+                    "step": "Waiting",
+                    "outcome": None,
+                    "pct": 0.0,
+                    "account_id": acct.id,
+                    "redo": ov.artifact_id in redo,
+                }
+                for ov in ovs
+            }
 
-                def on_item(i, n, ov, msg, pct=None, base=done_before):
-                    item = job.items[ov.artifact_id]
-                    item["step"], item["pct"] = msg, pct
-                    total_pct = sum((it["pct"] or 0) for it in job.items.values())
-                    job.pct = min(1.0, total_pct / max(1, job.total))
-                    job.current = ov.artifact_id
-                    if not msg.startswith(("Downloading ", "Converting to MP3 ")):
-                        job.lines.append(f"[{base + i + 1}/{job.total}] {ov.title}: {msg}")
+            def on_item(i, n, ov, msg, pct=None):
+                item = job.items[ov.artifact_id]
+                item["step"], item["pct"] = msg, pct
+                total_pct = sum((it["pct"] or 0) for it in job.items.values())
+                job.pct = min(1.0, total_pct / max(1, job.total))
+                job.current = ov.artifact_id
+                if not msg.startswith(("Downloading ", "Converting to MP3 ")):
+                    job.lines.append(f"[{i + 1}/{job.total}] {ov.title}: {msg}")
 
-                def on_done(r):
-                    # Count an item as done the moment it finishes, so "N of M done" moves during the job.
-                    job.items[r.artifact_id].update(outcome=r.outcome, step=r.message, pct=1.0)
+            def on_done(r):
+                # Count an item as done the moment it finishes, so "N of M done" moves during the job.
+                job.items[r.artifact_id].update(outcome=r.outcome, step=r.message, pct=1.0)
 
-                def download(profile, ov, dest, acct=acct):
+            def download(profile, ov, dest):
+                with adapter.on_rate_limit(lambda: places.PLACES.rate_limited(acct.id)):
                     return accounts.with_session(
                         led, acct, lambda: adapter.download_overview(profile, ov, dest)
                     )
 
-                results = harvest.harvest_many(
-                    led,
-                    acct,
-                    ovs,
-                    Path(acct.output_dir),
-                    redownload_ids=redo,
-                    downloader=download,
-                    on_item=on_item,
-                    on_done=on_done,
-                    cancel=job.cancel,
-                    template=template,
-                )
-                for r in results:
-                    job.items[r.artifact_id].update(outcome=r.outcome, step=r.message, pct=1.0)
-                all_results += results
-                done_before += len(ovs)
+            results = harvest.harvest_many(
+                led,
+                acct,
+                ovs,
+                Path(acct.output_dir),
+                redownload_ids=redo,
+                downloader=download,
+                on_item=on_item,
+                on_done=on_done,
+                cancel=job.cancel,
+                template=app_settings.load().get("naming_template"),
+            )
+            for r in results:
+                on_done(r)
             job.pct, job.current = 1.0, None
-            counts = {k: sum(r.outcome == k for r in all_results) for k in ("saved", "failed", "cancelled")}
-            skipped = len(all_results) - sum(counts.values())
+            counts = {k: sum(r.outcome == k for r in results) for k in ("saved", "failed", "cancelled")}
+            skipped = len(results) - sum(counts.values())
             job.message = (
                 f"Saved {counts['saved']}, skipped {skipped}, failed {counts['failed']}"
                 + (f", cancelled {counts['cancelled']}" if counts["cancelled"] else "")
                 + "."
+                + (f" {left_out}" if left_out else "")
             )
-            if skipped_count[0]:
-                job.message += f" Not started: {skipped_count[0]} ({'; '.join(sorted(set(problems)))})."
             if job.cancel.is_set():
                 job.state = "cancelled"
             elif counts["failed"]:
                 job.state = "failed"
 
-        account_ids = list(by_account)
-        title = f"Harvesting {len(chosen)}" + (
-            f" for {led.account(account_ids[0]).label}" if len(account_ids) == 1 else " across accounts"
-        )
-        one = account_ids[0] if len(account_ids) == 1 else None
-        return worker.submit("harvest", title, run, one, accounts=account_ids), None
+        return worker.submit("harvest", f"Harvesting {len(ovs)} for {acct.label}", run, acct.id)
 
     @app.post("/api/harvest")
     def harvest_items():
-        """Harvest exactly the listed items (the page sends its filtered selection)."""
+        """Harvest exactly the listed items (the page sends its filtered selection): one job per account."""
         data = body()
         items = []
         for it in data.get("items") or []:
@@ -1043,10 +1124,10 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
                 items.append((int(it["account_id"]), str(it["artifact_id"])))
             except (KeyError, TypeError, ValueError):
                 return jsonify(error="An item in the request is not valid."), 400
-        job, err = start_harvest(items, {str(a) for a in data.get("redownload") or []})
-        if err:
+        jobs, err = start_harvest(items, {str(a) for a in data.get("redownload") or []})
+        if not jobs:
             return jsonify(error=err), 400
-        return jsonify(job.view())
+        return jsonify(jobs=[j.view() for j in jobs], not_started=err)
 
     @app.post("/api/jobs/<job_id>/cancel")
     def cancel_job(job_id):
@@ -1484,10 +1565,10 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
             return jsonify(
                 error="The folder that holds this file is not reachable. Plug in the drive first."
             ), 400
-        job, err = start_harvest([(h.account_id, h.artifact_id)], {h.artifact_id})
-        if err:
+        jobs, err = start_harvest([(h.account_id, h.artifact_id)], {h.artifact_id})
+        if not jobs:
             return jsonify(error=err), 400
-        return jsonify(job.view())
+        return jsonify(jobs[0].view())
 
     def allowed_folders() -> set[str]:
         """Folders the page may open: account output folders and folders of saved files."""
@@ -1685,16 +1766,6 @@ def _load_listing(text: str):
     ]
 
 
-def _clear_stale_temp() -> None:
-    """Remove leftover per-item temp folders from an interrupted run (app home only)."""
-    import shutil
-
-    for item in paths.temp_dir().glob("item-*"):
-        if item.is_dir():
-            shutil.rmtree(item, ignore_errors=True)
-            log.info("cleared leftover temp folder %s", item.name)
-
-
 def open_in_file_manager(path: Path) -> None:
     """Show a folder in Finder or Explorer."""
     if sys.platform == "win32":
@@ -1807,7 +1878,9 @@ def serve(open_browser: bool = True) -> int:
         return 0
     # Only the lock holder may clear temp folders: a second process must never remove
     # the first one's download in progress.
-    _clear_stale_temp()
+    left = harvest.sweep_leftovers()  # the lock is held and no job runs yet: nothing live is touched
+    if left:
+        log.info("removed %d unfinished file(s) left by an interrupted run", left)
     port, token = _server_settings()
     app = create_app(token)
     server = make_server("127.0.0.1", port, app, threaded=True)

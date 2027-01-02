@@ -172,21 +172,37 @@ def test_retry_failed_reruns_exactly_the_failures(browser, server):
     page.click("#sel-harvest")
     if page.locator("dialog[open]").count():
         page.locator("dialog[open] .btn-primary").click()
-    retry = page.locator("section.job button:has-text('Retry')")
-    retry.wait_for(timeout=180000)
     data = server.api("/api/library")
     travel = next(a["id"] for a in data["accounts"] if a["label"] == "Travel drive")
     by_id = {r["artifact_id"]: r for r in data["rows"]}
     runnable = [a for a in picked if by_id[a]["account_id"] != travel]  # its folder is unplugged
-    failed = page.locator("section.job .jerr").count()
-    assert failed == len(runnable)  # every glacier title fails in demo mode
+    per_account = {}
+    for a in runnable:
+        per_account[by_id[a]["account_id"]] = per_account.get(by_id[a]["account_id"], 0) + 1
+
+    def all_lines_offer_retry():
+        """One line per account (D-049), each ended with its own failures to retry."""
+        for acct, n in per_account.items():
+            label = f"Retry {n} failed item{'s' if n > 1 else ''}"
+            page.locator(f"section.job[data-account='{acct}'] button:has-text('{label}')").wait_for(
+                timeout=180000
+            )
+
+    all_lines_offer_retry()
+    assert page.locator("section.job").count() == len(per_account)
+    assert page.locator("section.job .jerr").count() == len(runnable)  # every glacier title fails in demo
+    by_id = {r["artifact_id"]: r for r in server.api("/api/library")["rows"]}
     assert all(by_id[a]["status"] == "failed" for a in runnable)
     if len(runnable) < len(picked):
-        if page.locator("section.job .job-toggle").get_attribute("aria-expanded") != "true":
-            page.locator("section.job .job-toggle").click()  # the per-item list sits under Details (D-032)
-        assert "Not started" in page.inner_text("section.job")
-    retry.click()
-    page.locator("section.job button:has-text('Retry')").wait_for(timeout=180000)
-    job_title = page.inner_text("section.job .job-head .grow")
-    assert job_title.startswith(f"Harvesting {len(runnable)}")
+        toggle = page.locator("section.job .job-toggle").first
+        if toggle.get_attribute("aria-expanded") != "true":
+            toggle.click()  # the per-item list sits under Details (D-032)
+        assert "Not started" in page.inner_text("#job-box")
+    for acct, n in per_account.items():
+        line = page.locator(f"section.job[data-account='{acct}']")
+        line.locator("button:has-text('Retry')").click()
+        line.locator("button:has-text('Retry')").wait_for(state="detached", timeout=15000)
+        line.locator("button:has-text('Retry')").wait_for(timeout=180000)
+        assert line.locator(".job-head .grow").inner_text().startswith(f"Harvesting {n} ")
+    all_lines_offer_retry()
     page.context.close()
