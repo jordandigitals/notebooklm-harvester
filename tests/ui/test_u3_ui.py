@@ -200,8 +200,11 @@ def test_retry_failed_reruns_exactly_the_failures(browser, server):
         assert "Not started" in page.inner_text("#job-box")
     for acct, n in per_account.items():
         line = page.locator(f"section.job[data-account='{acct}']")
-        line.locator("button:has-text('Retry')").click()
-        line.locator("button:has-text('Retry')").wait_for(state="detached", timeout=15000)
+        with page.expect_response("**/api/harvest") as sent:
+            line.locator("button:has-text('Retry')").click()
+        (job,) = sent.value.json()["jobs"]
+        # The line now shows the new job, ended again (it can end before the page first looks at it).
+        line.locator(f".job-toggle[aria-controls='job-details-{job['id']}']").wait_for(timeout=15000)
         line.locator("button:has-text('Retry')").wait_for(timeout=180000)
         assert line.locator(".job-head .grow").inner_text().startswith(f"Harvesting {n} ")
     all_lines_offer_retry()
