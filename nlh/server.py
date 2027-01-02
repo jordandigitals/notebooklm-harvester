@@ -44,6 +44,7 @@ from nlh import (
     studio_routes,
 )
 from nlh import keepalive as keepalive_mod
+from nlh import lookout as lookout_mod
 from nlh import settings as app_settings
 from nlh.ledger import Ledger
 from nlh.log import get_logger
@@ -83,6 +84,7 @@ PHONE_DROP_KEYS = frozenset(
         "chrome_profile",
         "output_dir",
         "long_folder",
+        "look",
         "default_output",
         "naming_template",
         "studio_shared_accounts",
@@ -241,6 +243,7 @@ _WAIT_NAMES = {
     "add": "sign-in",
     "check": "session check",
     "keepalive": "sign-in refresh",
+    "look": "sign-in check",
     "studio-save": "Studio save",
 }
 
@@ -443,6 +446,31 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
         # NLH_KEEPALIVE_TICK_S: tests only, so a screen test does not wait half a minute for the first poke.
         tick_s=float(os.environ.get("NLH_KEEPALIVE_TICK_S") or keepalive_mod.TICK_S),
     )
+
+    def confirm_ended(acct) -> tuple[bool, bool]:
+        """The ordinary open after a passive read said "ended" (D-050): (it works, a cookie was renewed)."""
+        before = adapter.freshness(acct.profile_name)
+        try:
+            accounts.with_session(led, acct, lambda: adapter.open_session(acct.profile_name))
+            works = True
+        except adapter.AdapterError as exc:
+            if exc.state != "needs_sign_in":
+                raise
+            works = False
+        return works, adapter.freshness(acct.profile_name) not in (None, before)
+
+    # Sign-in checks (D-050), started only by serve() as well. NLH_LOOK_*: tests only, shorter waits.
+    app.config["LOOKOUT"] = lookout_mod.Lookout(
+        led,
+        worker,
+        look=lambda acct: adapter.look(acct.profile_name),
+        confirm=confirm_ended,
+        enabled=lambda: bool(app_settings.load()["signin_check"]),
+        interval_s=float(os.environ.get("NLH_LOOK_INTERVAL_S") or lookout_mod.INTERVAL_S),
+        front_s=float(os.environ.get("NLH_LOOK_FRONT_S") or lookout_mod.FRONT_S),
+        gap_s=float(os.environ.get("NLH_LOOK_GAP_S") or lookout_mod.GAP_S),
+        tick_s=float(os.environ.get("NLH_LOOK_TICK_S") or lookout_mod.TICK_S),
+    )
     chrome_tries = TryLimit()
     app.config["CHROME_TRIES"] = chrome_tries
     phones = phone.PhoneState()
@@ -577,6 +605,7 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
             "status": a.last_status or "unknown",
             "not_fresh": app.config["KEEPALIVE"].is_not_fresh(a),  # D-045, D-048
             "last_checked": a.last_checked,
+            "look": app.config["LOOKOUT"].view(a),  # D-050
             "saved_count": len(saved),
         }
 
@@ -1187,6 +1216,7 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
         ]
         ka = app.config["KEEPALIVE"]
         lines.append(f"Background sign-in refresh: {ka.summary()}")
+        lines.append(f"Sign-in checks: {app.config['LOOKOUT'].summary()}")
         for s in ka.status() if ka.enabled() else []:
             lines.append(
                 f"  account {s['id']}: {s['state']}"
@@ -1236,8 +1266,14 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
 
     @app.get("/api/signins")
     def signins():
-        """Accounts whose sign-in is not being kept fresh (D-045, D-048); ids only."""
-        return jsonify(not_fresh=app.config["KEEPALIVE"].not_fresh())
+        """How each sign-in is (D-050), and which are not being kept fresh (D-045, D-048); ids only."""
+        return jsonify(not_fresh=app.config["KEEPALIVE"].not_fresh(), **app.config["LOOKOUT"].status())
+
+    @app.post("/api/signins/look")
+    def look_at_signins():
+        """The window came to the front: check the sign-ins that were not checked for a while (D-050)."""
+        app.config["LOOKOUT"].front()
+        return signins()
 
     @app.get("/api/settings")
     def get_settings():
@@ -1255,6 +1291,8 @@ def create_app(token: str, ledger: Ledger | None = None) -> Flask:
             return jsonify(error=str(exc)), 400
         if "signin_refresh" in data:  # D-048: takes effect at once
             app.config["KEEPALIVE"].switch(saved["signin_refresh"])
+        if "signin_check" in data:  # D-050: takes effect at once
+            app.config["LOOKOUT"].switch(saved["signin_check"])
         if data.get("default_output"):  # the Suggested folder is remembered too (D-033)
             saved = {**saved, "recent_folders": app_settings.remember_folder(data["default_output"])}
         return jsonify(saved)
@@ -1904,6 +1942,7 @@ def serve(open_browser: bool = True) -> int:
     server_thread = threading.Thread(target=server.serve_forever, name="nlh-server", daemon=True)
     server_thread.start()
     app.config["KEEPALIVE"].start()  # D-043, D-048: only if switched on, and only while the app is open
+    app.config["LOOKOUT"].start()  # D-050
     try:
         if open_browser:
             _show(app, cfg, url, port)

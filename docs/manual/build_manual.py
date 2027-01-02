@@ -548,7 +548,7 @@ def build():
     )
     S += steps(
         [
-            "The card is one line: the account, whether it is signed in, where it saves, and <b>Refresh notebooks</b>. Press <b>More</b> for the rest (Check sign-in, Choose folder, Open, Scan folder). The app remembers whether More is open; until a folder is chosen the card stays open.",
+            "The card is one line: the account, whether it is signed in and when that was last checked, where it saves, and <b>Refresh notebooks</b>. Press <b>More</b> for the rest (Check sign-in, Choose folder, Open, Scan folder). The app remembers whether More is open; until a folder is chosen the card stays open.",
             "Press <b>Choose folder</b> and pick where this account's MP3s go. Any folder works, including one that Google Drive, MEGA or OneDrive syncs.",
             "Press <b>Refresh notebooks</b> to read this account's notebooks (or <b>Refresh all accounts</b> above).",
             "<b>Scan folder</b> finds MP3s this app saved before, for example on another computer, so they are not downloaded again.",
@@ -572,7 +572,7 @@ def build():
         "One folder for several accounts",
     )
     S += wrong(
-        "The account says <b>Sign in again</b>: press it and sign in; your saved MP3s are not affected. You can do this while a harvest runs: the sign-in shows in its own line above the harvest. For the account being harvested it waits until that harvest ends and says so; if that takes more than 5 minutes it stops by itself, so no Google window opens long after you pressed it (press Sign in again when you are ready). A sign-in made in the app's own window lasts about 2 hours, and its card says <b>Not kept fresh: this sign-in may end within about 2 hours</b>. "
+        "The account says <b>Sign in again</b>: press it and sign in; your saved MP3s are not affected. You can do this while a harvest runs: the sign-in shows in its own line above the harvest. For the account being harvested it waits until that harvest ends and says so; if that takes more than 5 minutes it stops by itself, so no Google window opens long after you pressed it (press Sign in again when you are ready). A sign-in made in the app's own window lasts about 2 hours, and its card says <b>Not kept fresh: this sign-in may end within about 2 hours</b>. When it has ended, the app finds out by itself while it is open and the card changes to <b>Sign in again</b>. "
         'Never sign in two accounts at the same moment. On Windows a very deep folder is refused with "This folder path is too long for Windows. Pick a shorter output folder."'
     )
     S += box(
@@ -776,7 +776,7 @@ def build():
             "<b>Appearance</b>: match system, light or dark.",
             "<b>Defaults</b>: a suggested folder for new accounts and the view to open with.",
             "<b>Open the app in</b>: App window (the default) or Browser.",
-            "<b>Sign-ins</b>: <b>Ask Google to refresh sign-ins while the app is open</b> (off by default). This refresh has not been seen to extend sign-ins, which still last about 2 hours. Turn it on only to test it. When on, the app asks Google every 20 minutes for each account you signed in to through the app's own window. Accounts added from Chrome are left alone.",
+            "<b>Sign-ins</b>: <b>Check sign-ins while the app is open</b> (on by default) asks Google every 10 minutes whether each sign-in still works, about 6 small requests an hour per account. It only looks; it does not renew sign-ins. Accounts added from Chrome are left alone. <b>Ask Google to refresh sign-ins while the app is open</b> (off by default). This refresh has not been seen to extend sign-ins, which still last about 2 hours. Turn it on only to test it. When on, the app asks Google every 20 minutes for each account you signed in to through the app's own window. Accounts added from Chrome are left alone.",
             "<b>Studio</b>, <b>Phone</b>, <b>Notifications</b> (a browser message when a long harvest ends; when the app opens in your browser. Native messages for the app window come with watch mode), <b>Diagnostics</b> (facts to include when asking for help; no account names, emails or sign-in data) and the trash for failed sign-ins.",
         ]
     )

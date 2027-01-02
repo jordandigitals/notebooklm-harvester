@@ -7,7 +7,7 @@ import {
   selectAllVisible, selectNew, invertSelection, clearSelection, harvestSelection, moveFocus, toggleFocused,
   openFocused, testHooks,
 } from "./library.js";
-import { acctState, loadNotFresh, renderAccountList, renderAccountCard, syncScopeButtons, toggleAdd, adjustAddPanel, loadChromeProfiles, toggleChromeRoute, continueWithGoogle } from "./accounts.js";
+import { acctState, loadSignins, renderAccountList, renderAccountCard, syncScopeButtons, toggleAdd, adjustAddPanel, loadChromeProfiles, toggleChromeRoute, continueWithGoogle } from "./accounts.js";
 import { renderHistory, hist, historyHooks } from "./history.js";
 import { renderStats } from "./stats.js";
 import { renderStudio, studioHooks } from "./studio.js";
@@ -434,8 +434,11 @@ async function init() {
       document.body.replaceChildren(box);
     } catch (err) { toast(err.message, "bad"); }
   });
-  if (!role.phone) { // D-045: refreshes run in the background, so the card asks about them now and then
-    setInterval(() => { if (!document.hidden) loadNotFresh(); }, 60000);
+  if (!role.phone) { // D-045, D-050: sign-ins are looked at in the background, so the card asks about them
+    loadSignins();
+    const front = () => { if (!document.hidden) loadSignins({ front: true }); };
+    window.addEventListener("focus", front);
+    document.addEventListener("visibilitychange", front);
   }
   document.addEventListener("keydown", onKey);
   document.addEventListener("nlh:reload", () => reload());

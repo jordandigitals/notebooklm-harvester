@@ -594,6 +594,8 @@ body.has-player .actionbar { bottom: 132px; }
 .job-toggle[aria-expanded="true"] .icon, .card-toggle[aria-expanded="true"] .icon { transform: rotate(180deg); }
 /* compact account card */
 .account-card .head .name { flex: 0 1 220px; }
+.card-look { white-space: nowrap; }
+.card-look:empty { display: none; }
 .card-folder { flex: 1 1 160px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-more { display: grid; gap: var(--s2); }
 /* the audio player bar sits at the bottom: Back to top goes above it; the pinned selection bar

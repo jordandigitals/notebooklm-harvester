@@ -38,15 +38,46 @@ export function syncScopeButtons() {
   for (const b of document.querySelectorAll("[data-scope]")) b.setAttribute("aria-pressed", b.dataset.scope === lib.scope ? "true" : "false");
 }
 
-/** Ask again which sign-ins are not kept fresh (D-045, D-048); redraw the card only on a change, and never
- * while someone is using it (typing a new name). */
-export async function loadNotFresh() {
-  let ids;
-  try { ids = new Set((await api("/api/signins")).not_fresh); } catch (e) { return; }
-  const changed = [...lib.accounts.values()].filter((a) => a.not_fresh !== ids.has(a.id));
-  if (!changed.length || $("account-card").contains(document.activeElement)) return;
-  for (const a of changed) a.not_fresh = ids.has(a.id);
+let lookTimer = null;
+let lookNote = ""; // why the sign-in checks stopped, if Google asked to slow down (D-050)
+
+/** What the last sign-in check found, in words (D-050). */
+function lookText(look) {
+  const at = look && look.at ? new Date(look.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : "";
+  return { checking: "Checking sign-in", checked: `Checked ${at}`, no_connection: `Could not check at ${at}`, not_yet: "Not checked yet" }[look && look.state] || "";
+}
+
+/** How every sign-in is (D-045, D-048, D-050), asked now and then; front: the window just came to the front.
+ * The check's words change in place. The card is redrawn only when something else changed, never while a new
+ * name is being typed (the next round does it), and the keyboard focus stays where it was. */
+export async function loadSignins({ front = false } = {}) {
+  clearTimeout(lookTimer);
+  let st = null;
+  try { st = front ? await api("/api/signins/look", { method: "POST" }) : await api("/api/signins"); } catch (e) { /* asked again below */ }
+  clearTimeout(lookTimer); // two rounds can overlap: only one timer
+  lookTimer = setTimeout(() => loadSignins(), st && st.soon && !document.hidden ? 1500 : 60000);
+  if (!st) return;
+  const card = $("account-card");
+  const name = card.querySelector("input.name");
+  if (name && name === document.activeElement && name.value !== lib.accounts.get(lib.account)?.label) return;
+  const fresh = new Set(st.not_fresh);
+  let redraw = lookNote !== st.note, list = false;
+  lookNote = st.note;
+  for (const a of lib.accounts.values()) {
+    const now = st.accounts[a.id];
+    if (!now) continue;
+    if (now.state === "ended" && a.status === "ok") toast(`${a.label}: the Google sign-in has ended. Press Sign in again.`, "warn", 10000);
+    if (now.status !== a.status) { a.status = now.status; redraw = list = true; }
+    if (a.not_fresh !== fresh.has(a.id)) { a.not_fresh = fresh.has(a.id); redraw = true; }
+    a.look = now;
+  }
+  const line = card.querySelector(".card-look");
+  if (line) line.textContent = lookText(lib.accounts.get(lib.account)?.look);
+  if (list) renderAccountList();
+  if (!redraw) return;
+  const held = card.contains(document.activeElement) ? document.activeElement : null;
   renderAccountCard();
+  if (held) (held.matches("input.name") ? card.querySelector("input.name") : [...card.querySelectorAll("button")].find((b) => b.textContent === held.textContent))?.focus();
 }
 
 /** The account card above the list: name, sign-in, folder, refresh, scan. */
@@ -84,6 +115,7 @@ export function renderAccountCard() {
       head.append(toggle);
       card.append(notes);
     }
+    if (lookNote) card.append(notice("info", lookNote));
     box.append(card);
     return;
   }
@@ -104,7 +136,7 @@ export function renderAccountCard() {
     try { await api(`/api/accounts/${a.id}/label`, { method: "POST", body: { label: name.value } }); a.label = name.value.trim(); renderAccountList(); }
     catch (e) { toast(e.message, "bad"); name.value = a.label; }
   });
-  head.append(name, pill(a.status));
+  head.append(name, pill(a.status), el("span", "hint card-look", lookText(a.look)));
   const where = el("span", "hint card-folder", a.output_dir ? `Save to ${shortPath(a.output_dir)}` : "No folder chosen");
   if (a.output_dir) where.title = a.output_dir;
   head.append(where);
@@ -160,6 +192,8 @@ export function renderAccountCard() {
     card.append(notice("info", "Choose a folder before harvesting. Any folder works, including one synced by Google Drive, MEGA or OneDrive."));
     if (!a.output_dir) addQuickPicks(card, a);
   }
+  if (a.look && a.look.state === "ended") card.append(notice("info", "The Google sign-in has ended. Press Sign in again."));
+  if (lookNote) card.append(notice("info", lookNote));
   if (a.status === "ok" && a.not_fresh) card.append(notice("info", "Not kept fresh: this sign-in may end within about 2 hours"));
   if (a.status === "needs_sign_in" && a.chrome_profile && !acctState.chromeRoute) card.append(notice("info", "This account was added from Chrome. Press Sign in again to sign in through the app's own window."));
   if (a.long_folder) card.append(notice("warn", "This folder path is long for Windows. Titles are shortened automatically; a much deeper folder would be refused."));

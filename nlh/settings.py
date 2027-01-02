@@ -71,6 +71,7 @@ DEFAULTS = {
     # D-048: ask Google to refresh own-window sign-ins while the app is open. Off by default. The name is
     # new in 0.4.21 on purpose: the old "keepalive" was stored as on even when never touched, so not read.
     "signin_refresh": False,
+    "signin_check": True,  # D-050: look now and then whether each sign-in still works (nlh.lookout)
     "sort": "newest",
     "group": "none",
     "history_page_size": 50,
@@ -193,6 +194,9 @@ def validate(update: dict) -> dict:
         elif key == "signin_refresh":
             if not isinstance(value, bool):
                 raise SettingsError("The sign-in refresh must be on or off.")
+        elif key == "signin_check":
+            if not isinstance(value, bool):
+                raise SettingsError("The sign-in checks must be on or off.")
         elif key == "sort":
             if value not in SORTS:
                 raise SettingsError("Unknown sort.")

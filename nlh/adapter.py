@@ -510,6 +510,64 @@ def keepalive_poke(profile_name: str) -> bool:
     return after is not None and after != before
 
 
+LOOK_TIMEOUT_S = 20.0  # one passive sign-in check; longer counts as no answer
+
+
+def freshness(profile_name: str) -> bytes | None:
+    """The saved session's freshness mark, only to compare before and after (see _freshness_digest)."""
+    return _freshness_digest(profile_name)
+
+
+def _look_error(exc: Exception) -> AdapterError:
+    """A failed sign-in check: state "limit", "no_connection", or what any read would say."""
+    import httpx
+
+    seen: BaseException | None = exc
+    while seen is not None:
+        status = getattr(getattr(seen, "response", None), "status_code", None)
+        if status == 429 or type(seen).__name__ == "RateLimitError":
+            return AdapterError("NotebookLM is limiting requests right now. Try again later.", "limit")
+        if isinstance(seen, (httpx.HTTPError, TimeoutError)):
+            return AdapterError("Could not reach NotebookLM. Check the internet connection.", "no_connection")
+        seen = seen.__cause__
+    return _map_error(exc)
+
+
+def look(profile_name: str) -> bool:
+    """Whether the saved sign-in still works, without changing anything (D-050).
+
+    The library's own passive read: one GET of NotebookLM's home page, the same page every read starts
+    with. It rotates no cookie, starts no recovery and never writes the session file. True: it works.
+    False: Google answered with its sign-in page, or the saved cookies are gone or past their date. No
+    answer (offline, a slow-down, a server error) raises AdapterError and is never a verdict.
+    """
+    from notebooklm.auth import fetch_tokens_passive
+
+    async def go():
+        await asyncio.wait_for(fetch_tokens_passive(paths.storage_path(profile_name)), LOOK_TIMEOUT_S)
+
+    try:
+        asyncio.run(go())
+    except (ValueError, FileNotFoundError):
+        return False
+    except Exception as exc:
+        raise _look_error(exc) from None
+    return True
+
+
+def open_session(profile_name: str) -> None:
+    """Open and close the library client, as every read does first (D-050: confirms an ended sign-in)."""
+
+    async def go():
+        async with _client(profile_name):
+            return None
+
+    try:
+        asyncio.run(go())
+    except Exception as exc:
+        raise _look_error(exc) from None
+
+
 def download_overview(profile_name: str, overview: AudioOverview, dest: Path) -> Path:
     """Download one existing audio overview to dest. Never regenerates anything."""
 

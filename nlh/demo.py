@@ -440,6 +440,28 @@ def install_fake_adapter() -> None:
     adapter.list_library = list_library
     # D-045: demo sessions count as refreshed; NLH_DEMO_NOT_FRESH=1 shows the "not kept fresh" state.
     adapter.keepalive_poke = lambda profile_name: os.environ.get("NLH_DEMO_NOT_FRESH") != "1"
+
+    # D-050: NLH_DEMO_LOOK = ok (default), ended (the first check finds the sign-in ended), offline or
+    # limit; NLH_DEMO_LOOK_S makes a check take that long.
+    ended = [os.environ.get("NLH_DEMO_LOOK") == "ended"]
+
+    def look(profile_name):
+        time.sleep(float(os.environ.get("NLH_DEMO_LOOK_S") or 0))
+        kind = os.environ.get("NLH_DEMO_LOOK")
+        if kind in ("offline", "limit"):
+            raise adapter.AdapterError("Demo.", "no_connection" if kind == "offline" else "limit")
+        return not ended[0]
+
+    def open_session(profile_name):
+        if ended[0]:
+            ended[0] = False  # once: a later check finds it working
+            raise adapter.AdapterError(
+                "This account's Google sign-in has expired. Use Sign in again.", "needs_sign_in"
+            )
+
+    adapter.look = look
+    adapter.open_session = open_session
+    adapter.freshness = lambda profile_name: None
     adapter.download_overview = download_overview
     adapter.check_session = lambda name: adapter.SessionStatus("ok", "Signed in (demo).", None)
     adapter.login_from_chrome = lambda *a, **k: adapter.SessionStatus("ok", "Signed in (demo).", None)
